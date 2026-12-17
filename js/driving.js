@@ -9,7 +9,7 @@
 // поворот руля перепроецирует скорость (машина повернулась — вектор запаздывает), боковое
 // сцепление гасит vR; ручник рыхлит сцепление → занос. Кузов — капсула из двух окружностей.
 import * as THREE from 'three';
-import { clamp, lerp, smoothstep, easeInOut } from './util.js';
+import { clamp, lerp, smoothstep } from './util.js';
 
 // Габариты гаража (интерьер) — те же константы, что у модуля гаража
 export const GAR = { minX: -5.6, maxX: 3.0, minZ: -4.2, maxZ: 4.2, gateHalf: 1.8, gateH: 2.7, wall: 0.4 };
@@ -30,7 +30,7 @@ const WALLS = [
   { x1: GAR.maxX, x2: GAR.maxX + GAR.wall, z1: GAR.minZ, z2: -GAR.gateHalf }, // простенок слева от ворот
   { x1: GAR.maxX, x2: GAR.maxX + GAR.wall, z1: GAR.gateHalf, z2: GAR.maxZ },  // простенок справа
 ];
-const GATE = { x1: GAR.maxX, x2: GAR.maxX + GAR.wall, z1: -GAR.gateHalf, z2: GAR.gateHalf }; // проём, активен при doorT < 0.95
+const GATE = { x1: GAR.maxX, x2: GAR.maxX + GAR.wall, z1: -GAR.gateHalf, z2: GAR.gateHalf }; // проём до подъёма нижней секции выше крыши
 
 /** Движение к цели с ограничением скорости шага (плавный ввод руля) */
 function approach(cur, target, maxStep) {
@@ -46,7 +46,7 @@ export function createDriving(ctx) {
     active: false,
     phase: 'off',        // off | fly | inside | starting | drive
     spec: null, rig: null,
-    fromPos: new THREE.Vector3(), flyT: 0,
+    flyT: 0,
     engineOn: false, parked: false,
     x: 0, z: 0, heading: 0,       // поза машины (пишется в car.group)
     vF: 0, vR: 0,                 // скорость в системе машины: вперёд/вбок, м/с
@@ -199,8 +199,8 @@ export function createDriving(ctx) {
   /** Капсула из двух окружностей против AABB стен и ворот + границы мира */
   function collide() {
     const ch = Math.cos(S.heading), sh = Math.sin(S.heading);
-    const doorT = garage && garage.api && typeof garage.api.doorT === 'number' ? garage.api.doorT : 1;
-    const boxes = doorT < 0.95 ? WALLS.concat([GATE]) : WALLS;
+    const clearance = garage?.api?.clearance ?? (garage?.api?.doorT ?? 1) * GAR.gateH;
+    const boxes = clearance < 1.46 ? WALLS.concat([GATE]) : WALLS;
     for (const end of [AXLE, -AXLE]) {
       let cx = S.x + ch * end, cz = S.z - sh * end;
       for (const b of boxes) {
@@ -240,13 +240,13 @@ export function createDriving(ctx) {
 
   // ================== КАМЕРЫ ==================
   const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _q = new THREE.Quaternion(), _e = new THREE.Euler();
-  const DOOR_OUT = new THREE.Vector3(0.3, 1.15, -1.45); // снаружи у двери водителя (локально)
-  const HOOD = new THREE.Vector3(0.6, 1.05, 0);
+  const DOOR_OUT = new THREE.Vector3(-.12, 1.14, -1.14); // снаружи у двери водителя (локально)
+  const HOOD = new THREE.Vector3(.84, 1.096, 0);
   const REAR = new THREE.Vector3(-5.5, 2.2, 0);
 
   /** Кватернион «как в салоне»: yaw по курсу + клевок и крен */
   function cockpitQuat() {
-    _e.set(S.pitch, S.heading - Math.PI / 2, S.roll, 'YXZ');
+    _e.set(S.pitch - (S.camMode === 0 ? .236 : .055), S.heading - Math.PI / 2, S.roll, 'YXZ');
     return _q.setFromEuler(_e);
   }
   /** Мировая точка локального крепления камеры */
@@ -259,21 +259,16 @@ export function createDriving(ctx) {
     const g = rig().group;
     g.updateMatrixWorld(true);
     const t = clamp(S.flyT / FLY_TIME, 0, 1);
-    const k = easeInOut(t);
+
     const door = localToWorld(DOOR_OUT, _v2);
     const eye = localToWorld(rig().driverEye, _v);
-    // квадратичная Безье: откуда стоим → у двери → в глаза водителя
-    const a = S.fromPos, b = door, c = eye, u = 1 - k;
-    camera.position.set(
-      u * u * a.x + 2 * u * k * b.x + k * k * c.x,
-      u * u * a.y + 2 * u * k * b.y + k * k * c.y,
-      u * u * a.z + 2 * u * k * b.z + k * k * c.z,
-    );
+    // Под затемнением переходим к водительской стороне, заходим через проём.
+    camera.position.copy(door).lerp(eye, smoothstep((t-.35)/.62));
     camera.lookAt(eye);
     // в конце подмешиваем салонную ориентацию, чтобы без рывка сесть в cockpit
-    if (t > 0.75) camera.quaternion.slerp(cockpitQuat(), smoothstep((t - 0.75) / 0.25));
-    // дверь водителя: открылась (0.12..0.42) и закрылась (0.52..0.82)
-    const dT = t < 0.5 ? smoothstep((t - 0.12) / 0.3) : 1 - smoothstep((t - 0.52) / 0.3);
+    if (t > .44) camera.quaternion.slerp(cockpitQuat(), smoothstep((t - .44) / .49));
+    // дверь водителя: открылась (0.12..0.42) и закрылась (0.74..1.0)
+    const dT = t < 0.5 ? smoothstep((t - 0.12) / 0.3) : 1 - smoothstep((t - 0.74) / 0.26);
     rig().api.setDoor('FL', clamp(dT, 0, 1));
     if (S.flyT >= FLY_TIME) {
       S.phase = 'inside'; S.camSnap = true;
@@ -281,7 +276,14 @@ export function createDriving(ctx) {
     }
   }
 
+  const garageFov = camera.fov;
+  function setFov(fov) {
+    if (camera.fov === fov) return;
+    camera.fov = fov;
+    camera.updateProjectionMatrix();
+  }
   function updateCamera(dt) {
+    setFov(S.camMode === 0 ? Math.max(72, Math.min(87, 85 / camera.aspect)) : 56);
     rig().group.updateMatrixWorld(true);
     if (S.phase === 'fly') { flyCamera(dt); return; }
     const local = S.camMode === 1 ? HOOD : S.camMode === 2 ? REAR : rig().driverEye;
@@ -324,7 +326,7 @@ export function createDriving(ctx) {
 #drive-hud .dh-rpmfill{height:100%;width:0%;background:#ff9d2e;border-radius:5px}
 #drive-hud .dh-tick{position:absolute;top:0;bottom:0;width:2px;background:rgba(255,80,60,.95)}
 #drive-hud .dh-name{font-size:12px;color:#b9b4aa;letter-spacing:.4px}
-#drive-hud .dh-hint{left:50%;bottom:18px;transform:translateX(-50%);padding:10px 18px;font-size:14px;color:#d8d4cb;white-space:nowrap}
+#drive-hud .dh-hint{right:18px;bottom:18px;max-width:calc(100vw - 72px);padding:10px 18px;font-size:14px;color:#d8d4cb;white-space:normal}
 #drive-hud .dh-hint b{color:#ff9d2e}
 `;
     const el = document.createElement('div');
@@ -385,7 +387,7 @@ export function createDriving(ctx) {
     S.hitCd = Math.max(0, S.hitCd - dt);
 
     if (S.phase === 'fly') {
-      flyCamera(dt);
+      updateCamera(dt);
       updateHUD();
       return;
     }
@@ -400,9 +402,9 @@ export function createDriving(ctx) {
     // колёса, руль, стрелки, свет
     const api = rig().api;
     api.setSteer(S.steer);
-    api.setSteeringWheel(S.steer * 14);
+    api.setSteeringWheel(-S.steer * 14);
     api.spin(S.vF * dt);
-    api.setGauges(spdCache * 3.6, S.rpm, 0.8, 0.9);
+    api.setGauges(spdCache * 3.6, S.rpm, 0.8, 0.5);
     api.setBrake(S.engineOn && (S.brakeIn && S.vF > 0.35 || S.handbrake));
     api.setReverse(S.engineOn && S.reverse && spdCache > 0.05);
     // звук двигателя
@@ -422,15 +424,12 @@ export function createDriving(ctx) {
   }
 
   // ================== ВХОД/ВЫХОД ==================
-  function enter({ spec, rig: r, fromPos } = {}) {
+  function enter({ spec, rig: r } = {}) {
     if (S.active) return;
     S.active = true;
     S.spec = spec || null;
     S.rig = r || car;
     S.phase = 'fly'; S.flyT = 0;
-    if (fromPos && fromPos.isVector3) S.fromPos.copy(fromPos);
-    else if (fromPos) S.fromPos.fromArray(fromPos);
-    else S.fromPos.copy(camera.position);
     // стартуем из текущей позы машины (главный код уже поставил её в гараж)
     const g = S.rig.group;
     S.x = g.position.x; S.z = g.position.z; S.heading = g.rotation.y;
@@ -449,6 +448,7 @@ export function createDriving(ctx) {
     if (!S.active) return;
     S.active = false;
     S.phase = 'off';
+    setFov(garageFov);
     S.engineOn = false;
     audio.engine.stop();
     window.removeEventListener('keydown', onKeyDown);

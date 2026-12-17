@@ -29,19 +29,20 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.05, 2600);
-camera.position.set(5.6, 2.4, 4.9);
+camera.position.set(2.52, 1.63, 3.13);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true; controls.dampingFactor = 0.08;
 controls.minDistance = 0.35; controls.maxDistance = 13;
 controls.minPolarAngle = 0.05; controls.maxPolarAngle = Math.PI * 0.92;
-controls.target.set(0.2, 0.9, 0);
-controls.autoRotate = true; controls.autoRotateSpeed = 0.6;
+controls.target.set(0.23, 0.71, 0);
+controls.autoRotate = false; controls.autoRotateSpeed = 0.6;
 const pmrem = new THREE.PMREMGenerator(renderer);
 scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
 addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
 
+const garageMin = V(-5.4,.08,-4.02), garageMax = V(2.83,3.54,4.02);
 const VIEW = {
-  home: { pos: V(2.45, 1.8, 2.8), tgt: V(-0.1, 0.85, 0) },
+  home: { pos: V(2.52, 1.63, 3.13), tgt: V(.23, .71, 0) },
 };
 let camTween = null;
 function flyCamera(pos, tgt, dur = 1.25) { camTween = { t0: performance.now(), dur: dur * 1000, fp: camera.position.clone(), ft: controls.target.clone(), tp: pos.clone(), tt: tgt.clone() }; }
@@ -132,7 +133,7 @@ async function enterDriving() {
   await ui.fadeTo(1, 250);
   service.setHood(0);
   ui.hideWin(); ui.showSteps(false); ui.hint(''); ui.setGarageTools(false);
-  driving.enter({ spec: spec(), rig: car, fromPos: camera.position.clone() });
+  driving.enter({ spec: spec(), rig: car });
   camTween = null;
   await ui.fadeTo(0, 250);
 }
@@ -253,10 +254,13 @@ function loop() {
 
   if (driving.active) {
     driving.update(dt);
-    const kmh = Math.abs(driving.state?.vF ?? 0) * 3.6;                 // скорость машины в state — м/с
-    rig.api.update(dt, t, true);
-    rig.api.spin && rig.api.spin((kmh / 3.6 / CAR.tireR) * dt * 6);      // шкивы крутятся быстрее колёс
-    car.api.spin && car.api.spin((kmh / 3.6) * dt);
+    const {rpm, engineOn} = driving.state;
+    rig.api.update(dt, t, engineOn);
+    if (engineOn) {
+      const angle = rpm * Math.PI / 30 * dt;
+      rig.api.spin(angle);
+      car.fan.rotation.x += angle;
+    }
   } else {
     car.group.position.y = garage.api.liftH;
     rig.api.update(dt, t, false);
@@ -270,9 +274,13 @@ function loop() {
     if (k >= 1) camTween = null;
   }
   controls.enabled = G.mode !== 'drive' && !(service.stepId === 'pour' && !service.busy);
-  if (G.mode !== 'drive') controls.update();
+  if (G.mode !== 'drive') {
+    controls.update();
+    camera.position.clamp(garageMin, garageMax);
+  }
   if (frame % 30 === 0 && G.mode === 'garage') ui.setDriveReady(!driveBlock(), driveBlock());
 
+  garage.api.setView(G.mode === 'drive' ? null : camera.position);
   renderer.render(scene, camera);
 }
 loop();

@@ -354,10 +354,12 @@ export function createGarage(scene) {
   }
 
   /* ================== 3. ДВУХСТОЕЧНЫЙ ПОДЪЁМНИК ================== */
+  const columns = [];
   const lift = { carriages: [], arms: [], armData: [] };
   {
-    const LG = group(0, 0, 0, G);
     for (const sz of [1, -1]) {
+      const LG = group(0,0,0,G);
+      columns.push({side:sz, group:LG});
       const z = sz * 1.5;
       // колонна, основание, анкеры
       box(0.5, 0.1, 0.62, M.steelDark, 0, 0.05, z, LG);
@@ -404,21 +406,24 @@ export function createGarage(scene) {
     door.group = DG;
     const ph = 2.7 / 4, px = 2.97;
     // траектория: вертикаль у проёма -> дуга -> горизонт под потолком
-    const path = new THREE.CurvePath();
-    const R = 0.55, yV = 2.60, yH = yV + R, xH = px - R, hLen = 3.2;
-    path.add(new THREE.LineCurve(new THREE.Vector2(px, 0), new THREE.Vector2(px, yV)));
-    path.add(new THREE.EllipseCurve(px - R, yV, R, R, 0, Math.PI / 2, false, 0));
-    path.add(new THREE.LineCurve(new THREE.Vector2(xH, yH), new THREE.Vector2(xH - hLen, yH)));
-    const pathLen = path.getLength();
+    const R = .55, bend = GARAGE.doorH, end = bend + Math.PI * R / 2;
+    door.point = (d) => {
+      if (d <= bend) return new THREE.Vector2(px, d);
+      if (d >= end) return new THREE.Vector2(px - R - (d - end), bend + R);
+      const a = (d - bend) / R;
+      return new THREE.Vector2(px - R + R * Math.cos(a), bend + R * Math.sin(a));
+    };
+    door.travel = end;
+    door.height = ph;
     const panelTex = texPanel.clone(); panelTex.needsUpdate = true;
     for (let i = 0; i < 4; i++) {
       const pg = group(0, 0, 0, DG);
-      const pm = rbox(0.07, ph - 0.035, 3.56, 0.015, M.panel, 0, 0, 0, pg);
+      const pm = rbox(0.07, ph - 0.006, 3.56, 0.015, M.panel, 0, 0, 0, pg);
       pm.material = mat('#ffffff', { map: panelTex, roughness: 0.55 });
       if (i === 3) { // верхняя панель — со «стеклами»
         for (const s of [1, -1]) {
-          box(0.03, 0.4, 1.25, mat('#d8d5cc', { roughness: 0.5 }), s * 0.028, 0.05, s * 0.85, pg);
-          box(0.02, 0.34, 1.15, M.darkGlass, s * 0.036, 0.05, s * 0.85, pg).castShadow = false;
+          box(0.082, 0.4, 1.25, mat('#d8d5cc', { roughness: 0.5 }), 0, 0.05, s * 0.85, pg);
+          box(0.09, 0.34, 1.15, M.darkGlass, 0, 0.05, s * 0.85, pg).castShadow = false;
         }
       }
       if (i === 0) { // ручка и накладка на нижней панели
@@ -426,9 +431,9 @@ export function createGarage(scene) {
         box(0.035, 0.14, 0.09, M.black, -0.045, 0.08, 0, pg);
         box(0.02, 0.09, 3.5, M.rubber, -0.045, -0.3, 0, pg);
       }
-      door.panels.push({ pg, s0: i * ph + ph / 2 });
+      door.panels.push(pg);
     }
-    door._path = path; door._pathLen = pathLen; door._ph = ph;
+
     // рама проёма
     const fr = mat('#cfd2cc', { roughness: 0.5, metalness: 0.3 });
     box(0.14, 2.8, 0.09, fr, 2.94, 1.35, -1.845, DG);
@@ -437,12 +442,12 @@ export function createGarage(scene) {
     // направляющие: вертикаль + горизонталь
     for (const s of [1, -1]) {
       box(0.09, 2.7, 0.07, M.steel, 2.97, 1.4, s * 1.83, DG);
-      box(3.3, 0.07, 0.09, M.steel, 0.8, 3.19, s * 1.83, DG);
-      box(0.35, 0.06, 0.09, M.steel, 2.42, 3.19, s * 1.83, DG); // уголок
+      box(3.3, 0.07, 0.09, M.steel, 0.8, 3.25, s * 1.83, DG);
+      box(0.35, 0.06, 0.09, M.steel, 2.42, 3.25, s * 1.83, DG); // уголок
       box(0.05, 0.35, 0.05, M.steel, 0.8, 3.52, s * 1.83, DG);  // подвес к потолку
     }
     // вал с пружинами
-    cylX(0.055, 0.055, 3.9, 14, M.steel, 2.66, 3.52, 0, DG);
+    cylZ(0.055, 0.055, 3.9, 14, M.steel, 2.66, 3.52, 0, DG);
     box(0.3, 0.24, 0.06, M.steelDark, 2.99, 3.52, 0, DG);
     for (const s of [1, -1]) {
       const pts = [];
@@ -740,20 +745,35 @@ export function createGarage(scene) {
     for (const d of lift.armData) d.pivot.rotation.y = lerp(d.fold, d.work, e);
   }
   function applyDoor() {
-    const t = doorT;
-    for (const p of door.panels) {
-      const s = clamp(p.s0 + t * 2.7, 0, door._pathLen - 0.01);
-      const pt = door._path.getPointAt(s / door._pathLen);
-      const tg = door._path.getTangentAt(s / door._pathLen);
-      p.pg.position.set(pt.x, pt.y, 0);
-      p.pg.rotation.z = Math.atan2(tg.y, tg.x);
+    if (door.last === doorT) return;
+    door.last = doorT;
+    let d = doorT * door.travel;
+    let a = door.point(d);
+    for (const pg of door.panels) {
+      // Шарниры соседних секций совпадают. На дуге длина хорды равна высоте секции.
+      let lo = d + door.height, hi = lo + .15;
+      for (let i=0; i<14; i++) {
+        const mid = (lo + hi) / 2;
+        if (door.point(mid).distanceTo(a) < door.height) lo = mid;
+        else hi = mid;
+      }
+      d = lo;
+      const b = door.point(d);
+      pg.position.set((a.x+b.x)/2, (a.y+b.y)/2, 0);
+      pg.rotation.z = Math.atan2(a.x-b.x, b.y-a.y);
+      a = b;
     }
   }
   let doorT = 0, doorTarget = 0, liftH = 0, liftTarget = 0;
 
   const api = {
+    setView(position) {
+      // В режиме осмотра убираем только ближнюю стойку, перекрывающую машину.
+      for (const column of columns) column.group.visible = !position || position.z*column.side < 1.12;
+    },
     setDoor(t) { doorTarget = clamp(t, 0, 1); },
     get doorT() { return doorT; },
+    get clearance() { return door.point(doorT * door.travel).y; },
     setLift(h) { liftTarget = clamp(h, 0, 1.25); },
     get liftH() { return liftH; },
     setLights(on) {

@@ -147,7 +147,7 @@ function roundel(r, x, y, z, parent, rotX = -Math.PI / 2) {
 
 /** Плоская надпись на крышке (лежит горизонтально, текст вдоль +X) */
 function coverText(text, w, h, x, y, z, parent, color = '#2e3338') {
-  const m = labelMesh(text, w, h, { color, size: Math.round(h * 900), rough: .6 });
+  const m = labelMesh(text, w, h, { color, size: Math.round(390*h/w), rough: .6 });
   m.rotation.x = -Math.PI / 2;
   m.position.set(x, y, z);
   parent.add(m);
@@ -466,7 +466,7 @@ function buildInline(cfg, o) {
   const xs = n === 6
     ? [-.2275, -.1365, -.0455, .0455, .1365, .2275]
     : [-.126, -.042, .042, .126];
-  const coverMat = MAT[cfg.coverMat];
+  const coverMat = n===6 ? MAT.blackSoft : MAT[cfg.coverMat];
 
   /* —— БЛОК с рёбрами и заглушками + поддон */
   const block = group(0, 0, 0, g); named.block = block;
@@ -507,22 +507,26 @@ function buildInline(cfg, o) {
   /* —— КЛАПАННАЯ КРЫШКА (материал/надписи по мотору) */
   const cover = group(0, 0, 0, g); named.valveCover = cover;
   rbox(bl - .06, cfg.coverH, bz * 2 - .06, .02, coverMat, bcx, headTop + cfg.coverH / 2, 0, cover);
-  rbox(bl - .1, cfg.coverH * .5, bz * 2 - .1, .02, coverMat, bcx - .01, headTop + cfg.coverH * .6, 0, cover); // ступенька
-  for (const zz of (n === 6 ? [0, .07] : [0, .055]))
-    box(bl * .72, .01, .02, coverMat, bcx, coverTop + .004, zz, cover);
-  if (cfg.ribbed) for (let i = 0; i < 5; i++)
-    box(.014, .012, bz * 2 - .1, coverMat, bcx - .12 + i * .06, coverTop + .004, -.03, cover);
-  roundel(n === 6 ? .026 : .02, bcx + bl * .3, coverTop + .006, n === 6 ? .11 : .085, cover);
-  if (n === 6) coverText(cfg.text, bl * .42, .022, bcx - .05, coverTop + .005, .045, cover, cfg.textColor || '#2e3338');
-  else {  // у I4 надпись на боковой грани крышки
-    const t = labelMesh(cfg.text, .17, .018, { color: cfg.textColor || '#2e3338', size: 20, rough: .6 });
-    place(t, bcx - .02, headTop + cfg.coverH * .55, -(bz * 2 - .06) / 2 - .003, 0, Math.PI, 0);
-    cover.add(t);
+  // Отлитые рёбра M40, двойной кожух M42 и продольные накладки шестёрок.
+  const modern = cfg.id === 'm54b30';
+  const rib = n===4 ? MAT.aluDark : MAT.aluBright;
+  if (cfg.ribbed || modern) {
+    for(const z of [-.066,.066])
+      rbox(bl-.092,.023,.078,.011,coverMat,bcx,coverTop-.004,z,cover);
   }
-  if (cfg.stripes) {
-    const st = mesh(new THREE.PlaneGeometry(.3, .026), MAT.stripes, bcx - .02, headTop + cfg.coverH * .3, -(bz * 2 - .06) / 2 - .003, cover, false);
-    st.rotation.y = Math.PI;
+  for(const z of (n===4 ? [.046,.057,.068,.079] : [-.042,-.03,-.018,.07,.082,.094]))
+    box(bl-.11,.006,.005,rib,bcx,coverTop+(modern || cfg.ribbed?.01:.003),z,cover);
+  if(n===6) {
+    rbox(bl-.12,.014,.052,.006,MAT.black,bcx,coverTop,.027,cover);
+    if(cfg.stripes) mesh(new THREE.PlaneGeometry(.053,.03),MAT.stripes,-.175,coverTop+.009,.027,cover,false).rotation.x=-Math.PI/2;
+    coverText(cfg.stripes?'BMW Motorsport':'B M W',cfg.stripes?.253:.112,.031,0,coverTop+.009,.027,cover,'#e1e4e6');
+    if(modern)roundel(.021,.176,coverTop+.009,.027,cover);
+  } else {
+    coverText(cfg.text,.186,.026,-.036,coverTop+.004,0,cover);
+    for(const xi of xs)tube([[xi,.24,.14],[xi,.256,.17],[.15,.269,.153],[.24,.233,.06]],.005,MAT.rubber,{parent:head,radial:6});
   }
+  for(const x of [cfg.backX+.065,bcx,cfg.frontX-.065])
+    hexBolt(.008,.009,MAT.steel,x,coverTop+.002,bz-.048,cover);
 
   /* —— ПЕРЕД: крышка ГРМ, шкивы, ремень, вентилятор, навесной */
   const front = group(0, 0, 0, g);
@@ -556,7 +560,7 @@ function buildInline(cfg, o) {
   const P = cfg.plenum;
   if (cfg.itb) {
     // S50: 6 отдельных дросселей с заслонками + общий ресивер
-    rbox(P.len, P.h, P.w, .02, MAT.aluBright, P.x, P.y, P.z, intake);
+    rbox(P.len, P.h, P.w, .03, MAT.blackSoft, P.x, P.y, P.z, intake);
     for (const xi of xs) {
       cylZ(.034, .034, .05, 16, MAT.aluBright, xi, .19, -.26, intake);       // дроссель
       cylZ(.022, .022, .008, 12, MAT.steelDark, xi, .19, -.232, intake);     // заслонка
@@ -565,9 +569,13 @@ function buildInline(cfg, o) {
     tube([V3(-.24, .235, -.26), V3(.24, .235, -.26)], .011, MAT.steel, { parent: intake, radial: 8 });
     for (const xi of xs) cyl(.009, .009, .035, 8, MAT.steelDark, xi, .252, -.26, intake);
   } else {
-    rbox(P.len, P.h, P.w, .02, MAT.aluBright, P.x, P.y, P.z, intake);
-    for (const xi of xs)
-      tube([V3(xi, .185, -.168), V3(xi, .2, -.21), V3(xi, P.y, P.z + P.w / 2 + .002)], .024, MAT.aluBright, { parent: intake, radial: 10 });
+    const manifold = n===6 ? MAT.black : MAT.aluDark;
+    const radius = cfg.id==='m50b25' ? .039 : n===6 ? .033 : .027;
+    rbox(P.len, P.h, P.w, .035, manifold, P.x, P.y, P.z, intake);
+    for (const xi of xs) {
+      tube([[xi,.19,-bz+.023],[xi,.268,-bz-.023],[xi,.29,P.z+.043],[xi,P.y,P.z]],
+        radius,manifold,{parent:intake,radial:12,seg:15});
+    }
     cylX(.042, .042, .055, 18, MAT.aluBright, cfg.tb[0], cfg.tb[1], cfg.tb[2], intake); // дроссель
     cylX(.03, .03, .02, 14, MAT.steelDark, cfg.tb[0] + .038, cfg.tb[1], cfg.tb[2], intake);
     if (cfg.disa) {                       // заслонка DISA у M52/M54
@@ -695,6 +703,10 @@ function buildV8(spec, o) {
   cylX(.044, .044, .05, 18, MAT.aluBright, .25, .32, 0, intake);   // дроссель
   cylX(.052, .052, .12, 18, MAT.blackSoft, .335, .32, 0, intake);  // расходомер
   cylX(.044, .044, .02, 14, MAT.steelDark, .4, .32, 0, intake);
+  for(const side of [-1,1]) {
+    for(let i=0;i<4;i++)rbox(.044,.094,.084,.018,MAT.blackSoft,-.141+i*.094,.303,side*.116,intake);
+    for(let j=0;j<3;j++)box(.346,.006,.005,MAT.aluBright,0,.371,side*(.064+j*.012),intake);
+  }
   roundel(.03, 0, .372, 0, intake);
   coverText('4.4 V8', .12, .02, -.1, .373, 0, intake, '#d6dade');
 
@@ -730,7 +742,7 @@ function buildV8(spec, o) {
   named.mounts = makeMounts(g, .05, .02, .13);
 
   /* —— воздушный фильтр слева спереди + патрубок в развал */
-  const ab = makeAirbox(g, .3, .08, -.36, .115, .22, .21, [.25, .315, 0], false);
+  const ab = makeAirbox(g, .3, .08, -.344, .084, .22, .21, [.25, .315, 0], false);
   named.airbox = ab.airbox; named.intakeTube = ab.intakeTube;
 
   /* —— жгуты, масса */
@@ -772,7 +784,7 @@ const CFG = {
     ],
     airbox: [.26, .09, -.31], abR: .095, abLen: .16, mafX: .185,
     thermo: [.2, .225, -.04], wpOut: [.22, -.06, -.08],
-    cap: [.1, .295, -.06], dip: [.155, .16, -.15], dipLen: .17,
+    cap: [.1, .295, -.06], dip: [.187, .247, -.149], dipLen: .17,
     drain: [-.09, -.205, .02], filter: { type: 'spin', pos: [.02, -.04, -.175] },
     sump: [-.17, -.01], flyX: -.196, flyR: .125,
     starter: [-.19, -.13, .165],
@@ -819,8 +831,8 @@ const CFG = {
     beltPts: [[-.098, .015], [-.115, .285], [.148, .242], [.21, -.122], [-.055, -.242], [.03, -.092]],
     airbox: [.42, .10, -.38], abR: .105, abLen: .18, mafX: .33,
     thermo: [.33, .235, -.05], wpOut: [.33, -.05, -.10],
-    cap: [.14, .335, -.095], dip: [.2, .17, -.185], dipLen: .2,
-    drain: [-.16, -.205, .02], filter: { type: 'cartridge', pos: [.1, .03, -.19] },
+    cap: [.14, .335, -.095], dip: [.259, .284, -.217], dipLen: .2,
+    drain: [-.16, -.205, .02], filter: { type: 'cartridge', pos: [.338, .257, -.187] },
     sump: [-.28, -.02], flyX: -.325, flyR: .145,
     starter: [-.31, -.13, .18],
     looms: [
@@ -842,8 +854,8 @@ const CFG = {
     airbox: [.42, .10, -.38], abR: .105, abLen: .18, mafX: .33,
     thermo: [.33, .235, -.05], wpOut: [.33, -.05, -.10],
     cap: [.14, .335, -.095], capColor: '#f2c214',           // фирменная жёлтая крышка
-    dip: [.2, .17, -.185], dipLen: .2,
-    drain: [-.16, -.205, .02], filter: { type: 'cartridge', pos: [.1, .03, -.19] },
+    dip: [.259, .284, -.217], dipLen: .2,
+    drain: [-.16, -.205, .02], filter: { type: 'cartridge', pos: [.338, .257, -.187] },
     sump: [-.28, -.02], flyX: -.325, flyR: .145,
     starter: [-.31, -.13, .18],
     looms: [
@@ -865,8 +877,8 @@ const CFG = {
     airbox: [.42, .10, -.38], abR: .105, abLen: .18, mafX: .33,
     thermo: [.33, .235, -.05], wpOut: [.33, -.05, -.10],
     cap: [.14, .335, -.095], capColor: '#f2c214',
-    dip: [.2, .17, -.185], dipLen: .2,
-    drain: [-.16, -.205, .02], filter: { type: 'cartridge', pos: [.1, .03, -.19] },
+    dip: [.259, .284, -.217], dipLen: .2,
+    drain: [-.16, -.205, .02], filter: { type: 'cartridge', pos: [.338, .257, -.187] },
     sump: [-.28, -.02], flyX: -.325, flyR: .145,
     starter: [-.31, -.13, .18],
     looms: [
@@ -890,7 +902,7 @@ const CFG = {
     thermo: [.33, .235, -.05], wpOut: [.33, -.05, -.10],
     cap: [.12, .34, -.095], capColor: '#1d2023',
     dip: [.22, .17, -.185], dipLen: .21,
-    drain: [-.16, -.205, .02], filter: { type: 'cartridge', pos: [.1, .03, -.19] },
+    drain: [-.16, -.205, .02], filter: { type: 'cartridge', pos: [.338, .257, -.187] },
     sump: [-.28, -.02], flyX: -.325, flyR: .145,
     starter: [-.31, -.13, .18],
     looms: [
@@ -994,6 +1006,12 @@ export function buildEngine(id = 'm52b28', opts = {}) {
   if (opts.mount && opts.radiatorPorts) {
     const mount = opts.mount;
     const toEng = p => V3(p.x - mount.x, p.y - mount.y, p.z - mount.z);
+    // Подвод воздуха от передней панели и жгут вдоль моторного щита.
+    const air = parts.airbox.position;
+    rbox(.22,.15,.19,.026,MAT.blackSoft,.412,.226,-.435,g);
+    for(let j=0;j<6;j++)box(.009,.012,.16,MAT.black,.334+j*.031,.303,-.435,g);
+    tube([[.415,.235,-.426],[air.x,.192,air.z],[air.x,air.y,air.z]],.064,MAT.rubber,{parent:g});
+    tube([[-.493,.317,.55],[-.47,.344,0],[-.48,.315,-.45],[-.28,.21,-.52],[.29,.19,-.51]],.022,MAT.rubber,{parent:g});
     const topE = toEng(opts.radiatorPorts.top);
     const botE = toEng(opts.radiatorPorts.bottom);
     droopTube(b.thermo.clone().add(V3(.02, .03, 0)), topE, .05, .023, MAT.rubber, { parent: g, radial: 10 });

@@ -6,22 +6,26 @@
 </script>
 </head><body>
 <canvas id="c"></canvas>
+<div style="position:fixed;left:16px;bottom:16px;display:flex;gap:8px">
+<select aria-label="Двигатель" id="engine"></select><button id="open">Капот</button><button id="eye">Салон</button><button id="outside">Кузов</button>
+</div>
 <script type="module">
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { mat, triCount } from '../js/util.js';
+import { ENGINES, buildEngine } from '../js/engines.js';
 import { createE36 } from '../js/car.js';
 
 const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('c'), antialias: true });
 renderer.setSize(innerWidth, innerHeight); renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.shadowMap.enabled = true; renderer.toneMapping = THREE.ACESFilmicToneMapping;
-const scene = new THREE.Scene(); scene.background = new THREE.Color(0x2a6fd6);
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0xbec9d5);
 scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
 scene.add(new THREE.HemisphereLight(0xbfe0ff, 0x6f8a4a, 0.8));
 const sun = new THREE.DirectionalLight(0xfff4e0, 3.0); sun.position.set(6, 9, 4); sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048); Object.assign(sun.shadow.camera, { left: -6, right: 6, top: 6, bottom: -6, near: 1, far: 30 }); scene.add(sun);
-const floor = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), mat('#6f8a4a', { roughness: 1 })); floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
+sun.shadow.normalBias=.008; sun.shadow.bias=-.00015; sun.shadow.mapSize.set(2048, 2048); Object.assign(sun.shadow.camera, { left: -6, right: 6, top: 6, bottom: -6, near: 1, far: 30 }); scene.add(sun);
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), mat('#848c94', { roughness: 1 })); floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
 
 const car = createE36(); scene.add(car.group);
 let meshes = 0; car.group.traverse((o) => { if (o.isMesh) meshes++; });
@@ -30,11 +34,45 @@ console.log('car tri', triCount(car.group), 'meshes', meshes);
 const camera = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 0.05, 200);
 const controls = new OrbitControls(camera, renderer.domElement); controls.enableDamping = true;
 const q = new URLSearchParams(location.search);
-camera.position.fromArray((q.get('cam') || '6,1.8,5').split(',').map(Number));
+camera.position.fromArray((q.get('cam') || '4.5,1.91,4.35').split(',').map(Number));
 controls.target.fromArray((q.get('tgt') || '0,0.7,0').split(',').map(Number));
-if (q.get('hood')) car.api.setHood(1);
+const select = document.querySelector('#engine');
+const motors = new Map();
+for (const spec of ENGINES) select.add(new Option(spec.name,spec.id,false,spec.stock));
+if (ENGINES.some(e=>e.id===q.get('engine'))) select.value = q.get('engine');
+let opened = !!q.get('hood');
+function mount() {
+  const id = select.value;
+  if (!motors.has(id)) motors.set(id,buildEngine(id,{mount:car.bay.mount.position,radiatorPorts:car.bay.radiatorPorts}));
+  car.bay.mount.clear().add(motors.get(id).group);
+}
+function view(pos,target,fov=40) {
+  camera.position.fromArray(pos);
+  controls.target.fromArray(target);
+  camera.fov=fov;
+  camera.updateProjectionMatrix();
+  controls.update();
+}
+function showHood(on) {
+  opened = on;
+  car.api.setHood(on ? 1 : 0);
+  if (on) view([3.32,2.38,.35],[1.42,.68,0]);
+  else view([4.5,1.91,4.35],[0,.7,0]);
+}
+mount();
+car.api.setHood(opened ? 1 : 0);
+select.onchange = () => { mount(); showHood(true); };
+document.querySelector('#open').onclick = () => showHood(!opened);
+document.querySelector('#outside').onclick = () => showHood(false);
+const cockpit = () => {
+  showHood(false);
+  const eye = car.driverEye;
+  view(eye.toArray(),[eye.x+3,eye.y-.72,eye.z],72);
+};
+document.querySelector('#eye').onclick = cockpit;
+if (opened && !q.get('cam')) showHood(true);
 if (q.get('door')) car.api.setDoor(q.get('door'), 1);
-if (q.get('eye')) { camera.position.copy(car.group.localToWorld(car.driverEye.clone())); controls.target.copy(car.group.localToWorld(car.driverEye.clone().add(new THREE.Vector3(3, 0.9, 0)))); }
+if (q.get('eye')) cockpit();
 window.__t = { car, camera, controls, scene };
 const clock = new THREE.Clock();
 function loop() { requestAnimationFrame(loop); const dt = Math.min(clock.getDelta(), 0.05); car.api.update(dt); controls.update(); renderer.render(scene, camera); }

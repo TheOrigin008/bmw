@@ -2,5 +2,8 @@
   "name": "my-bavarian-summer",
   "private": true,
   "type": "module",
-  "description": "«Моё баварское лето» — гаражный симулятор BMW E36 на Three.js"
+  "description": "«Моё баварское лето» — гаражный симулятор BMW E36 на Three.js",
+  "scripts": {
+    "test": "node --import ./tests/three-imports.mjs tests/smoke-car.mjs && node --import ./tests/three-imports.mjs tests/smoke-engines.mjs"
+  }
 }

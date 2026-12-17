@@ -3,7 +3,7 @@
 // ЕДИНИЦЫ: метры, секунды. Y — вверх. Пол гаража y=0.
 // МАШИНА стоит в мировом нуле носом в +X. Система координат машины:
 //   origin на земле между осями, +X вперёд, +Y вверх, +Z вправо (пассажир), водитель слева (z<0).
-// Цвет краски: PAINT.color (Estoril Blau).
+// Цвет краски: PAINT.color (Graphite Metallic).
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 
@@ -14,7 +14,7 @@ export const smoothstep = (t) => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t
 export const easeInOut = (k) => (k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2);
 export const easeOut = (k) => 1 - Math.pow(1 - k, 3);
 
-export const PAINT = { color: '#2f74b9', name: 'Estoril Blau' };
+export const PAINT = { color: '#707177', name: 'Graphite Metallic' };
 
 /** Детерминированный ГПСЧ — для миров/лесов, чтобы картинка не менялась между запусками */
 export function mulberry32(seed) {
@@ -36,7 +36,7 @@ export function mat(color, o = {}) {
   return physical ? new THREE.MeshPhysicalMaterial(params) : new THREE.MeshStandardMaterial(params);
 }
 /** Краска кузова — всем деталям кузова брать ОТСЮДА (подсветка в игре клонирует материал сама). */
-export function paintMat() { return mat(PAINT.color, { roughness: 0.3, metalness: 0.08, clearcoat: 1, clearcoatRoughness: 0.05 }); }
+export function paintMat() { return mat(PAINT.color, { roughness: 0.34, metalness: 0.49, clearcoat: .54, clearcoatRoughness: 0.05 }); }
 
 export function mesh(geo, material, x = 0, y = 0, z = 0, parent = null, shadows = true) {
   const m = new THREE.Mesh(geo, material);
@@ -56,7 +56,7 @@ export function place(o, x, y, z, rx = 0, ry = 0, rz = 0) { o.position.set(x, y,
 export function box(w, h, d, material, x, y, z, parent) { return mesh(new THREE.BoxGeometry(w, h, d), material, x, y, z, parent); }
 /** Скруглённый бокс — вместо острого BoxGeometry везде, где важна «не-кубическая» форма */
 export function rbox(w, h, d, r, material, x, y, z, parent) {
-  return mesh(new RoundedBoxGeometry(w, h, d, 4, Math.min(r, w / 2, h / 2, d / 2)), material, x, y, z, parent);
+  return mesh(new RoundedBoxGeometry(w, h, d, 2, Math.min(r, w / 2, h / 2, d / 2)), material, x, y, z, parent);
 }
 /** Цилиндр, ось Y */
 export function cyl(rTop, rBot, h, seg, material, x, y, z, parent) {
