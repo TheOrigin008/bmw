@@ -315,12 +315,12 @@ export function createE36() {
   mesh(taperZ(extrudeZ(rearShape(), 1.13, bevelMid), bodyTaper), paint, 0, 0, 0, car);
 
   /* ---------- «теплица»: стойки и крыша — краска, стёкла утоплены ---------- */
-  // лобовое: трапеция на наклонной плоскости А-линии (за стеклом — воздух)
+  // лобовое: трапеция на наклонной плоскости А-линии (за стеклом — воздух); панель центрируется на середине проёма
   const A0 = new THREE.Vector2(0.755, 0.99), A1 = new THREE.Vector2(-0.14, 1.348);
   const Adir = A1.clone().sub(A0).normalize();                       // вдоль лобового вверх
   const Anrm = new THREE.Vector2(Adir.y, -Adir.x);                   // наружная нормаль (вперёд-вверх)
   const wsC = new THREE.Vector2().addVectors(A0, A1).multiplyScalar(0.5).addScaledVector(Anrm, -0.012);
-  const ws = rakedPane([[-0.635, 0], [0.635, 0], [0.55, 0.84], [-0.55, 0.84]], 0.014,
+  const ws = rakedPane([[-0.635, -0.42], [0.635, -0.42], [0.55, 0.42], [-0.55, 0.42]], 0.014,
     [new THREE.Vector3(0, 0, 1), new THREE.Vector3(Adir.x, Adir.y, 0), new THREE.Vector3(Anrm.x, Anrm.y, 0)], glassM, car);
   ws.position.set(wsC.x, wsC.y, 0); ws.renderOrder = 2;
   // А-стойки: брусья краски по краям лобового
@@ -331,7 +331,7 @@ export function createE36() {
   const Cdir = C1.clone().sub(C0).normalize();
   const Cnrm = new THREE.Vector2(Cdir.y, -Cdir.x).negate();          // наружная нормаль (назад-вверх)
   const rsC = new THREE.Vector2().addVectors(C0, C1).multiplyScalar(0.5).addScaledVector(Cnrm, -0.012);
-  const rs = rakedPane([[-0.63, 0], [0.63, 0], [0.58, 0.62], [-0.58, 0.62]], 0.014,
+  const rs = rakedPane([[-0.58, -0.31], [0.58, -0.31], [0.63, 0.31], [-0.63, 0.31]], 0.014,
     [new THREE.Vector3(0, 0, 1), new THREE.Vector3(-Cdir.x, -Cdir.y, 0), new THREE.Vector3(Cnrm.x, Cnrm.y, 0)], glassM, car);
   rs.position.set(rsC.x, rsC.y, 0); rs.renderOrder = 2;
   const cAng = -Math.atan2(0.60, 0.33);
@@ -343,10 +343,10 @@ export function createE36() {
   for (const sz of [-0.70, 0.70]) box(0.055, 0.40, 0.05, trimGloss, -0.19, 1.16, sz, car); // В-стойки чёрные
   // боковые стёкла: секции дверей (едут с дверью) + форточка за С-стойкой
   const sideGlass = mat('#18242e', { roughness: 0.06, metalness: 0.55, transparent: true, opacity: 0.42, depthWrite: false, side: DS });
-  mesh(extrudeZ(polygon([[0.60, 1.03], [0.08, 1.325], [-1.04, 1.335], [-1.44, 1.03]]), 0.008, { centered: true, curveSegments: 4, bevelEnabled: false }),
-    sideGlass, 0, 0, 0.702, car, false).renderOrder = 3;
-  mesh(extrudeZ(polygon([[0.60, 1.03], [0.08, 1.325], [-1.04, 1.335], [-1.44, 1.03]]), 0.008, { centered: true, curveSegments: 4, bevelEnabled: false }),
-    sideGlass, 0, 0, -0.702, car, false).renderOrder = 3;
+  // форточка за задней дверью (до С-стойки) — статичная, в той же плоскости, что и стёкла дверей;
+  // заднее ребро параллельно С-стойке, чтобы не оставлять щели у пояса
+  const quarter = polygon([[-0.975, 1.03], [-0.975, 1.33], [-1.03, 1.335], [-1.575, 1.03]]);
+  for (const sz of [-0.702, 0.702]) mesh(extrudeZ(quarter, 0.008, { centered: true, curveSegments: 4, bevelEnabled: false }), sideGlass, 0, 0, sz, car, false).renderOrder = 3;
   for (const sz of [-0.856, 0.856]) box(2.34, 0.016, 0.018, chrome, -0.45, 1.036, sz, car); // молдинг по поясу
 
   /* ---------- пороги, бамперы ---------- */
