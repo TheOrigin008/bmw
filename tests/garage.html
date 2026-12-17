@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><title>тест гаража</title>
+<style>body{margin:0;overflow:hidden;background:#111}</style>
+<script type="importmap">
+{"imports":{"three":"../lib/three.module.js","three/addons/":"../lib/addons/"}}
+</script>
+</head><body>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { createGarage } from '../js/garage.js';
+import { mat } from '../js/util.js';
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x14161a);
+
+const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.05, 200);
+camera.position.set(-4.6, 1.75, 3.3);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.target.set(0, 1.15, 0);
+
+// заглушка внешнего света (темно на улице) — интерьер тянут светильники гаража
+scene.add(new THREE.HemisphereLight(0xbfd4ff, 0x3a3a34, 0.35));
+
+// гараж
+const { group: garage, api } = createGarage(scene);
+api.setDoor(1);      // ворота открыты
+api.setLift(1.2);    // подъёмник поднят
+
+// макет машины вместо car.js: бокс 4.43×1.71×1.385, стоит на лапах подъёмника
+const mock = mesh(new THREE.BoxGeometry(4.43, 1.385, 1.71), mat('#2f74b9', { roughness: 0.35, metalness: 0.1 }), 0, 1.4 + 0.6925, 0, scene);
+function mesh(g, m, x, y, z, p) { const o = new THREE.Mesh(g, m); o.position.set(x, y, z); o.castShadow = o.receiveShadow = true; p.add(o); return o; }
+
+// параметры из URL: ?cam=x,y,z&tgt=x,y,z
+const q = new URLSearchParams(location.search);
+if (q.get('cam')) camera.position.fromArray(q.get('cam').split(',').map(Number));
+if (q.get('tgt')) controls.target.fromArray(q.get('tgt').split(',').map(Number));
+
+// мгновенно довести ворота/подъёмник до заданного
+api.update(30, 0);
+window.__test = { scene, camera, renderer, controls, api };
+window.__ready = true;
+
+addEventListener('keydown', e => {
+  if (e.key === 'd') api.setDoor(api.doorT > 0.5 ? 0 : 1);
+  if (e.key === 'l') api.setLift(api.liftH > 0.5 ? 0 : 1.2);
+});
+
+function loop(t) {
+  requestAnimationFrame(loop);
+  api.update(Math.min(0.05, 1 / 60), t / 1000);
+  controls.update();
+  renderer.render(scene, camera);
+}
+loop();
+</script>
+</body></html>

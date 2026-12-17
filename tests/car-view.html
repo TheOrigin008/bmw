@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><title>test: car view</title>
+<style>body{margin:0;overflow:hidden;background:#111}</style>
+<script type="importmap">
+{"imports":{"three":"../lib/three.module.js","three/addons/":"../lib/addons/"}}
+</script>
+</head><body>
+<canvas id="c"></canvas>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { mat, triCount } from '../js/util.js';
+import { createE36 } from '../js/car.js';
+
+const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('c'), antialias: true });
+renderer.setSize(innerWidth, innerHeight); renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true; renderer.toneMapping = THREE.ACESFilmicToneMapping;
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x2a6fd6);
+scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+scene.add(new THREE.HemisphereLight(0xbfe0ff, 0x6f8a4a, 0.8));
+const sun = new THREE.DirectionalLight(0xfff4e0, 3.0); sun.position.set(6, 9, 4); sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048); Object.assign(sun.shadow.camera, { left: -6, right: 6, top: 6, bottom: -6, near: 1, far: 30 }); scene.add(sun);
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), mat('#6f8a4a', { roughness: 1 })); floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
+
+const car = createE36(); scene.add(car.group);
+let meshes = 0; car.group.traverse((o) => { if (o.isMesh) meshes++; });
+console.log('car tri', triCount(car.group), 'meshes', meshes);
+
+const camera = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 0.05, 200);
+const controls = new OrbitControls(camera, renderer.domElement); controls.enableDamping = true;
+const q = new URLSearchParams(location.search);
+camera.position.fromArray((q.get('cam') || '6,1.8,5').split(',').map(Number));
+controls.target.fromArray((q.get('tgt') || '0,0.7,0').split(',').map(Number));
+if (q.get('hood')) car.api.setHood(1);
+if (q.get('door')) car.api.setDoor(q.get('door'), 1);
+if (q.get('eye')) { camera.position.copy(car.group.localToWorld(car.driverEye.clone())); controls.target.copy(car.group.localToWorld(car.driverEye.clone().add(new THREE.Vector3(3, 0.9, 0)))); }
+window.__t = { car, camera, controls, scene };
+const clock = new THREE.Clock();
+function loop() { requestAnimationFrame(loop); const dt = Math.min(clock.getDelta(), 0.05); car.api.update(dt); controls.update(); renderer.render(scene, camera); }
+loop();
+</script>
+</body></html>

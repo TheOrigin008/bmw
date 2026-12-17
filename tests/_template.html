@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><title>test</title>
+<style>body{margin:0;overflow:hidden;background:#111}</style>
+<script type="importmap">
+{"imports":{"three":"../lib/three.module.js","three/addons/":"../lib/addons/"}}
+</script>
+</head><body>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.0;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x1a1d22);
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+
+const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.05, 300);
+camera.position.set(5, 2.5, 5);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true; controls.target.set(0, 0.8, 0);
+
+// свет: как в игре (солнце + небо), подгоняй под свою задачу
+scene.add(new THREE.HemisphereLight(0xbfe0ff, 0x6a7a4a, 0.7));
+const sun = new THREE.DirectionalLight(0xfff1dc, 2.2);
+sun.position.set(6, 9, 4); sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -7, right: 7, top: 7, bottom: -7, near: 1, far: 30 });
+scene.add(sun);
+
+// пол-сетка, чтобы видеть масштаб
+const grid = new THREE.GridHelper(20, 40, 0x555555, 0x333333); scene.add(grid);
+
+// ===== подключай и размещай свой модуль здесь =====
+
+// параметры из URL: ?cam=x,y,z&tgt=x,y,z&step=N — удобно для скриншотов
+const q = new URLSearchParams(location.search);
+if (q.get('cam')) camera.position.fromArray(q.get('cam').split(',').map(Number));
+if (q.get('tgt')) controls.target.fromArray(q.get('tgt').split(',').map(Number));
+window.__test = { scene, camera, renderer, controls };
+window.__ready = true;
+
+function loop() { requestAnimationFrame(loop); controls.update(); renderer.render(scene, camera); }
+loop();
+</script>
+</body></html>

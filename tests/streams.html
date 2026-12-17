@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><title>test: streams & props</title>
+<style>body{margin:0;overflow:hidden;background:#111}</style>
+<script type="importmap">
+{"imports":{"three":"../lib/three.module.js","three/addons/":"../lib/addons/"}}
+</script>
+</head><body>
+<canvas id="c"></canvas>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { mat } from '../js/util.js';
+import { Stream, OIL_FRESH, makeCanister, makePan, makeCart, makeLiftPost, makeHoist, makePallet } from '../js/props.js';
+
+const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('c'), antialias: true });
+renderer.setSize(innerWidth, innerHeight); renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true; renderer.toneMapping = THREE.ACESFilmicToneMapping;
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x23262b);
+scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.02, 100);
+const controls = new OrbitControls(camera, renderer.domElement); controls.enableDamping = true;
+scene.add(new THREE.HemisphereLight(0xbfe0ff, 0x6a7a4a, 0.7));
+const sun = new THREE.DirectionalLight(0xfff1dc, 2.0); sun.position.set(4, 7, 3); sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048); Object.assign(sun.shadow.camera, { left: -6, right: 6, top: 6, bottom: -6, near: 1, far: 25 }); scene.add(sun);
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(20, 20), mat('#55585e', { roughness: 0.9 })); floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
+
+const cart = makeCart(); cart.position.set(-1.2, 0, 0.6); cart.rotation.y = Math.PI / 2; scene.add(cart);
+const pan = makePan(); pan.position.set(1.0, 0, 0.3); scene.add(pan);
+const post = makeLiftPost(); post.position.set(2.2, 0, -1.0); scene.add(post);
+const hoist = makeHoist(scene, { x: 1.0, beamY: 2.6 }); hoist.show(true); hoist.follow(new THREE.Vector3(1.0, 1.3, 0.3));
+const pallet = makePallet(); pallet.position.set(0.2, 0, -1.6); scene.add(pallet);
+const can5 = makeCanister(5); can5.position.copy(cart.localToWorld(cart.userData.shelf.clone()).add(new THREE.Vector3(-0.17, 0, 0))); can5.rotation.y = Math.PI / 2; scene.add(can5);
+const can15 = makeCanister(1.5, { brand: 'LIQUI MOLY', label: '5W-40', color: '#c01a1a' });
+can15.position.copy(cart.localToWorld(cart.userData.shelf.clone()).add(new THREE.Vector3(0.17, 0, 0))); can15.rotation.y = Math.PI / 2; scene.add(can15);
+// канистра в позе заливки: наклонена горловиной вниз
+const pour = makeCanister(5, { brand: 'MOTORSAFE', label: '5W-30', color: '#1c1c1e' });
+pour.rotation.set(0, 0, 2.25); pour.position.set(1.0 + 0.38, 1.0 + 0.26, 0.3 - 0.1); scene.add(pour);
+
+const drain = new Stream(scene), stream = new Stream(scene, OIL_FRESH);
+drain.set(new THREE.Vector3(1.1, 1.55, 0.36), new THREE.Vector3(1.0, 0.126, 0.3), 1); drain.rate = 60;
+stream.set(pour.userData.spout.getWorldPosition(new THREE.Vector3()), new THREE.Vector3(1.0, 0.9, 0.3), 0.75); stream.rate = 25;
+pan.userData.pool.scale.set(0.6, 0.43, 1);
+
+const q = new URLSearchParams(location.search);
+camera.position.fromArray((q.get('cam') || '2.6,1.5,2.2').split(',').map(Number));
+controls.target.fromArray((q.get('tgt') || '0.4,0.8,0.2').split(',').map(Number));
+window.__t = { stop: () => { drain.hide(); stream.hide(); }, drain, stream, scene, camera, controls };
+const clock = new THREE.Clock();
+function loop() {
+  requestAnimationFrame(loop);
+  const dt = Math.min(clock.getDelta(), 0.05);
+  drain.update(dt); stream.update(dt);
+  controls.update(); renderer.render(scene, camera);
+}
+loop();
+</script>
+</body></html>

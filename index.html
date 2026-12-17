@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Моё баварское лето — BMW E36, гаражный симулятор</title>
+<style>
+  html,body{height:100%;margin:0;overflow:hidden;background:#0b0d11}
+  #boot{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;color:#889;font:14px "Segoe UI",sans-serif;background:#0b0d11;z-index:1}
+</style>
+<script type="importmap">
+{"imports":{"three":"./lib/three.module.js","three/addons/":"./lib/addons/"}}
+</script>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="boot">Загрузка гаража…</div>
+<script type="module">
+  // модуль ядра сам собирает HUD; эту заглушку убираем, как только он стартовал
+  import('./js/main.js').then(() => document.getElementById('boot').remove()).catch((e) => {
+    document.getElementById('boot').textContent = 'Не удалось запустить игру: ' + e.message + ' — запусти игру через start.bat (нужен локальный сервер)';
+    console.error(e);
+  });
+</script>
+</body>
+</html>

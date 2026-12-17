@@ -1,0 +1,278 @@
+// js/main.js — ядро «Моё баварское лето»: собирает модули, режимы, камеру и ввод
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { createWorld } from './world.js';
+import { createGarage } from './garage.js';
+import { createE36, CAR } from './car.js';
+import { ENGINES, buildEngine } from './engines.js';
+import { AudioSys } from './audio.js';
+import { createDriving } from './driving.js';
+import { mountHUD, createUI } from './ui.js';
+import { createService } from './service.js';
+
+const V = (x, y, z) => new THREE.Vector3(x, y, z);
+const SAVE_KEY = 'myBavarianSummer.v1';
+const PAY = 60000;                                   // оплата за одно ТО
+const fmt = (t) => `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+const ease = (k) => (k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2);
+
+mountHUD();
+const ui = createUI();
+
+/* ============================ РЕНДЕР И КАМЕРА ============================ */
+const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('c'), antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.0;
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.05, 2600);
+camera.position.set(5.6, 2.4, 4.9);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true; controls.dampingFactor = 0.08;
+controls.minDistance = 0.35; controls.maxDistance = 13;
+controls.minPolarAngle = 0.05; controls.maxPolarAngle = Math.PI * 0.92;
+controls.target.set(0.2, 0.9, 0);
+controls.autoRotate = true; controls.autoRotateSpeed = 0.6;
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+
+const VIEW = {
+  home: { pos: V(2.45, 1.8, 2.8), tgt: V(-0.1, 0.85, 0) },
+};
+let camTween = null;
+function flyCamera(pos, tgt, dur = 1.25) { camTween = { t0: performance.now(), dur: dur * 1000, fp: camera.position.clone(), ft: controls.target.clone(), tp: pos.clone(), tt: tgt.clone() }; }
+controls.addEventListener('start', () => (camTween = null));
+
+/* ============================ МОДУЛИ ============================ */
+const world = createWorld(scene, renderer);
+const garage = createGarage(scene);
+// пол гаража и трава мира лежат на одной высоте y=0 и спорят за глубину — приподнимаем пол на 6 мм (ниже жёлтой разметки)
+garage.group.traverse((o) => {
+  if (o.isMesh && o.geometry && o.geometry.type === 'PlaneGeometry' && Math.abs(o.position.y) < 0.001 && (o.geometry.parameters?.width || 0) > 5) o.position.y = 0.006;
+});
+const car = createE36(); scene.add(car.group);
+car.driverEye = car.driverEye || CAR.driverEye;
+const audio = new AudioSys();
+
+/* ---------- двигатели ---------- */
+const rigs = new Map();
+const buildRig = (id) => buildEngine(id, { mount: CAR.bay.mount.clone(), radiatorPorts: { top: car.bay.radiatorPorts.top.clone(), bottom: car.bay.radiatorPorts.bottom.clone() } });
+const getRig = (id) => { if (!rigs.has(id)) rigs.set(id, buildRig(id)); return rigs.get(id); };
+
+/* ---------- сохранение ---------- */
+const G = { mode: 'menu', engineId: 'm52b28', owned: new Set(['m52b28']), wallet: 300000, best: null };
+function save() { try { localStorage.setItem(SAVE_KEY, JSON.stringify({ engineId: G.engineId, owned: [...G.owned], wallet: G.wallet, best: G.best })); } catch (e) { /* приватный режим */ } }
+(function load() {
+  try {
+    const d = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null');
+    if (!d) return;
+    if (ENGINES.some((e) => e.id === d.engineId)) G.engineId = d.engineId;
+    G.owned = new Set(d.owned && d.owned.length ? d.owned : [G.engineId]);
+    G.wallet = Number.isFinite(d.wallet) ? d.wallet : G.wallet;
+    G.best = Number.isFinite(d.best) ? d.best : null;
+  } catch (e) { /* битое сохранение — начинаем с нуля */ }
+})();
+const spec = () => ENGINES.find((e) => e.id === G.engineId) || ENGINES.find((e) => e.stock) || ENGINES[0];
+let rig = getRig(G.engineId);
+car.bay.mount.add(rig.group); rig.group.position.set(0, 0, 0); rig.group.rotation.set(0, 0, 0);
+
+/* ---------- твины главного кода ---------- */
+const tweens = [];
+const tween = (dur, fn) => new Promise((res) => tweens.push({ t0: performance.now(), dur: dur * 1000, fn, res }));
+function updateTweens(now) {
+  for (let i = tweens.length - 1; i >= 0; i--) {
+    const a = tweens[i], k = Math.min(1, (now - a.t0) / a.dur);
+    a.fn(ease(k));
+    if (k >= 1) { tweens.splice(i, 1); a.res(); }
+  }
+}
+const until = (cond) => new Promise((res) => { const t = setInterval(() => { if (cond()) { clearInterval(t); res(); } }, 80); });
+
+/* ---------- сценарий ТО ---------- */
+const service = createService({
+  scene, car, garage, ui, audio, camera,
+  onCamera: (pos, tgt) => flyCamera(pos, tgt, 1.25),
+  onDone: ({ time, stars, engine }) => {
+    G.wallet += PAY;
+    if (!G.best || time < G.best) G.best = time;
+    save();
+    ui.setDriveReady(true, '');
+    ui.showWin({ stars, time, engine: engine.name, pay: PAY });
+    flyCamera(VIEW.home.pos, VIEW.home.tgt, 1.4);
+  },
+});
+service.setEngine(rig);
+
+/* ---------- езда ---------- */
+const driving = createDriving({
+  scene, camera, renderer, car, garage, audio,
+  onEvent: (type) => {
+    if (type === 'engine-on') car.api.setLights(true);
+    if (type === 'engine-off') car.api.setLights(false);
+    if (type === 'parked') parked();
+  },
+});
+
+/* ============================ РЕЖИМЫ ============================ */
+function driveBlock() {
+  if (service.active) return 'Сначала закончи ТО';
+  if (!service.full) return 'В двигателе нет масла — сначала залей';
+  if (garage.api.liftH > 0.05) return 'Опусти машину с подъёмника';
+  return '';
+}
+async function enterDriving() {
+  const why = driveBlock();
+  if (why) { ui.toast(why); return; }
+  audio.unlock();
+  G.mode = 'drive';
+  await ui.fadeTo(1, 250);
+  service.setHood(0);
+  ui.hideWin(); ui.showSteps(false); ui.hint(''); ui.setGarageTools(false);
+  driving.enter({ spec: spec(), rig: car, fromPos: camera.position.clone() });
+  camTween = null;
+  await ui.fadeTo(0, 250);
+}
+async function parked() {
+  await ui.fadeTo(1, 250);
+  driving.exit();
+  car.group.position.set(0, 0, 0); car.group.rotation.set(0, 0, 0);
+  garage.api.setDoor(0);
+  G.mode = 'garage';
+  ui.setGarageTools(true); ui.crosshair(false); ui.setDriveReady(true, '');
+  camera.position.copy(VIEW.home.pos); controls.target.copy(VIEW.home.tgt); camTween = null;
+  await ui.fadeTo(0, 250);
+  ui.toast('Загнали в гараж. Можно свапнуть мотор посерьёзнее 🔧');
+}
+
+function openSwap() {
+  if (G.mode === 'drive' || G.mode === 'swap') return;
+  audio.unlock();
+  ui.openSwap(ENGINES, G.engineId, G.owned, pickEngine, (service.active && !service.done) || garage.api.liftH > 0.05, G.wallet);
+}
+async function pickEngine(e) {
+  if (e.id === G.engineId) return;
+  if (!G.owned.has(e.id)) {
+    if (G.wallet < e.price) { ui.toast('Не хватает денег — сделай ещё пару ТО'); return; }
+    G.wallet -= e.price; G.owned.add(e.id);
+  }
+  G.mode = 'swap';
+  garage.api.setLift(0);
+  const h0 = service.hoodT;
+  await tween(1.0, (k) => service.setHood(h0 + (1 - h0) * k));          // капот открыт — кран-балке нужен доступ
+  await until(() => garage.api.liftH < 0.02);
+  const newRig = getRig(e.id);
+  service.forget(newRig);
+  G.engineId = e.id; rig = newRig;
+  ui.setEngine(e); ui.setDriveReady(false, driveBlock()); save();
+  service.swap(newRig, (r, liftY) => {
+    car.bay.mount.add(r.group);
+    r.group.position.set(0, liftY, 0); r.group.rotation.set(0, 0, 0); r.group.visible = true;
+  });
+  G.mode = 'garage';
+}
+
+/* ============================ UI-КНОПКИ ============================ */
+ui.showStart(G.best ? `Лучшее время ТО: <b>${fmt(G.best)}</b> · кошелёк механика: <b>${Math.round(G.wallet / 1000)} тыс. ₽</b>` : '');
+ui.onStart(() => {
+  audio.unlock(); ui.hideStart(); ui.setGarageTools(true); ui.setEngine(spec());
+  ui.setDriveReady(false, driveBlock());
+  G.mode = 'garage'; controls.autoRotate = false;
+  flyCamera(VIEW.home.pos, VIEW.home.tgt, 1.4);
+  service.start(0);
+});
+ui.onMute(() => { audio.unlock(); audio.muted = !audio.muted; ui.setMuted(audio.muted); });
+ui.onSwap(openSwap);
+ui.onCloseSwap(() => ui.closeSwap());
+ui.onDrive(enterDriving);
+ui.onWinDrive(enterDriving);
+ui.onWinStay(() => ui.hideWin());
+
+/* ============================ ВВОД ============================ */
+const raycaster = new THREE.Raycaster(), ndc = new THREE.Vector2();
+function pickAt(e) {
+  ndc.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+  raycaster.setFromCamera(ndc, camera);
+  return service.pick(raycaster);
+}
+let down = null, pressing = false, hoverAt = 0;
+renderer.domElement.addEventListener('pointerdown', (e) => {
+  audio.unlock();
+  if (G.mode !== 'garage' || ui.swapOpen) return;
+  down = { x: e.clientX, y: e.clientY };
+  const p = pickAt(e);
+  if (p && p.action === 'canister' && service.stepId === 'pour') pressing = service.press();   // заливка: держим ЛКМ
+});
+addEventListener('pointerup', (e) => {
+  if (pressing) { pressing = false; service.release(); down = null; return; }
+  if (down && G.mode === 'garage' && !ui.swapOpen && (e.clientX - down.x) ** 2 + (e.clientY - down.y) ** 2 < 49) {
+    const p = pickAt(e);
+    if (p) service.click(p);
+  }
+  down = null;
+});
+addEventListener('pointermove', (e) => {
+  if (G.mode !== 'garage' || performance.now() - hoverAt < 90) return;
+  hoverAt = performance.now();
+  const p = pickAt(e);
+  renderer.domElement.style.cursor = p && service.active && !service.busy ? 'pointer' : 'grab';
+});
+
+/* ============================ ОТЛАДКА (автопрогон) ============================ */
+window.__game = {
+  G, service, car, garage, world, driving, camera, controls, ui,
+  rig: () => rig, ENGINES,
+  /** сам «кликает» правильные цели — для сквозной проверки */
+  auto(interval = 450) {
+    const map = { hood_open: 'hood', hood_close: 'hood', cap_off: 'oilCap', cap_on: 'oilCap', pan: 'pan', pan_away: 'pan', lift: 'liftUp', lower: 'liftDown', drain: 'drainPlug', bolt_on: 'drainPlug', filter_off: 'oilFilter', filter_on: 'newFilter', take_can: 'canister', stick: 'dipstick' };
+    return setInterval(() => {
+      const id = service.stepId;
+      if (!service.active || service.busy) return;
+      if (id === 'wait' || id === 'lift' || id === 'lower') return;
+      if (id === 'pour') { service.press(); return; }
+      service.click({ action: map[id] });
+    }, interval);
+  },
+};
+
+/* ============================ ЦИКЛ ============================ */
+const clock = new THREE.Clock();
+let frame = 0;
+function loop() {
+  requestAnimationFrame(loop);
+  const dt = Math.min(clock.getDelta(), 0.05), now = performance.now(), t = clock.elapsedTime;
+  frame++;
+
+  garage.api.update(dt, t);
+  world.api.update(dt, t, car.group.position);
+  service.update(dt, now);
+  updateTweens(now);
+
+  if (driving.active) {
+    driving.update(dt);
+    const kmh = Math.abs(driving.state?.vF ?? 0) * 3.6;                 // скорость машины в state — м/с
+    rig.api.update(dt, t, true);
+    rig.api.spin && rig.api.spin((kmh / 3.6 / CAR.tireR) * dt * 6);      // шкивы крутятся быстрее колёс
+    car.api.spin && car.api.spin((kmh / 3.6) * dt);
+  } else {
+    car.group.position.y = garage.api.liftH;
+    rig.api.update(dt, t, false);
+  }
+  car.api.update(dt);
+
+  if (camTween) {
+    const k = ease(Math.min(1, (now - camTween.t0) / camTween.dur));
+    camera.position.lerpVectors(camTween.fp, camTween.tp, k);
+    controls.target.lerpVectors(camTween.ft, camTween.tt, k);
+    if (k >= 1) camTween = null;
+  }
+  controls.enabled = G.mode !== 'drive' && !(service.stepId === 'pour' && !service.busy);
+  if (G.mode !== 'drive') controls.update();
+  if (frame % 30 === 0 && G.mode === 'garage') ui.setDriveReady(!driveBlock(), driveBlock());
+
+  renderer.render(scene, camera);
+}
+loop();

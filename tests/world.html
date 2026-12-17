@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><title>тест мира</title>
+<style>body{margin:0;overflow:hidden;background:#111}</style>
+<script type="importmap">
+{"imports":{"three":"../lib/three.module.js","three/addons/":"../lib/addons/"}}
+</script>
+</head><body>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { createWorld } from '../js/world.js';
+import { createGarage } from '../js/garage.js';
+import { mat } from '../js/util.js';
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.0;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+
+const camera = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 0.1, 3000);
+camera.position.set(12, 3.6, 9);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.target.set(3.2, 1.5, 0);
+controls.maxPolarAngle = Math.PI * 0.495;
+
+// мир: небо, солнце, дорога, деревня...
+const world = createWorld(scene, renderer);
+// гараж (ворота смотрят в +X, к подъездной дороге)
+const { api } = createGarage(scene);
+
+// макет машины: бокс 4.43×1.71×1.385 в нуле
+const mock = new THREE.Mesh(new THREE.BoxGeometry(4.43, 1.385, 1.71), mat('#2f74b9', { roughness: 0.35, metalness: 0.1 }));
+mock.position.set(0, 0.6925, 0);
+mock.castShadow = mock.receiveShadow = true;
+scene.add(mock);
+
+// параметры из URL: ?cam=x,y,z&tgt=x,y,z&door=0..1&lift=0..1.25
+const q = new URLSearchParams(location.search);
+if (q.get('cam')) camera.position.fromArray(q.get('cam').split(',').map(Number));
+if (q.get('tgt')) controls.target.fromArray(q.get('tgt').split(',').map(Number));
+if (q.get('door')) api.setDoor(parseFloat(q.get('door')));
+if (q.get('lift')) api.setLift(parseFloat(q.get('lift')));
+
+api.update(30, 0); // мгновенно довести ворота/подъёмник
+world.update(0, 0, new THREE.Vector3(0, 0, 0));
+window.__test = { scene, camera, renderer, controls, world, api };
+window.__ready = true;
+
+function loop(t) {
+  requestAnimationFrame(loop);
+  api.update(Math.min(0.05, 1 / 60), t / 1000);
+  world.update(Math.min(0.05, 1 / 60), t / 1000, controls.target);
+  controls.update();
+  renderer.render(scene, camera);
+}
+loop();
+</script>
+</body></html>

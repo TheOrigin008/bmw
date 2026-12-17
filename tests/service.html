@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><title>test: service</title>
+<style>body{margin:0;overflow:hidden;background:#111}</style>
+<script type="importmap">
+{"imports":{"three":"../lib/three.module.js","three/addons/":"../lib/addons/"}}
+</script>
+</head><body>
+<canvas id="c"></canvas>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { mountHUD, createUI } from '../js/ui.js';
+import { createService } from '../js/service.js';
+import { makeStubCar, makeStubGarage, makeStubEngine } from './_stubs.js';
+
+mountHUD();
+const ui = createUI();
+const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('c'), antialias: true });
+renderer.setSize(innerWidth, innerHeight); renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true; renderer.toneMapping = THREE.ACESFilmicToneMapping;
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x1a1d22);
+const pmrem = new THREE.PMREMGenerator(renderer); scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.05, 200);
+camera.position.set(5.2, 2.2, 4.6);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true; controls.target.set(0.3, 0.9, 0);
+controls.maxPolarAngle = Math.PI * 0.92; controls.minDistance = 0.35; controls.maxDistance = 12;
+
+scene.add(new THREE.HemisphereLight(0xbfe0ff, 0x6a7a4a, 0.6));
+const sun = new THREE.DirectionalLight(0xfff1dc, 1.8); sun.position.set(6, 9, 4); sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048); Object.assign(sun.shadow.camera, { left: -8, right: 8, top: 8, bottom: -8, near: 1, far: 30 }); scene.add(sun);
+for (const z of [-1.5, 1.5]) { const l = new THREE.PointLight(0xffe9c4, 60, 14, 2); l.position.set(0, 3.4, z); scene.add(l); }
+
+const car = makeStubCar(); scene.add(car.group);
+const garage = makeStubGarage(scene);
+const rig = makeStubEngine(); car.bay.mount.add(rig.group); rig.group.position.set(0, 0, 0);
+const audio = { blip() {}, ratchet() {}, click() {}, clunk() {}, thunk() {}, ding() {}, flow() { return { stop() {} }; } };
+
+let camTween = null;
+const service = createService({
+  scene, car, garage, ui, audio, camera,
+  onCamera: (pos, tgt) => (camTween = { t0: performance.now(), dur: 1200, fp: camera.position.clone(), ft: controls.target.clone(), tp: pos, tt: tgt }),
+  onDone: (r) => { window.__done = r; ui.toast('ГОТОВО: ' + r.time.toFixed(1) + ' c'); },
+});
+service.setEngine(rig);
+ui.onStart(() => { ui.hideStart(); ui.setGarageTools(true); ui.setEngine(rig.spec); service.start(0); });
+ui.onSwap(() => ui.toast('тест: свап не нужен')); ui.onDrive(() => {}); ui.onMute(() => {});
+
+const raycaster = new THREE.Raycaster(), ndc = new THREE.Vector2();
+const cast = (e) => { ndc.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1); raycaster.setFromCamera(ndc, camera); return service.pick(raycaster); };
+let down = null, pressing = false;
+renderer.domElement.addEventListener('pointerdown', (e) => {
+  down = { x: e.clientX, y: e.clientY };
+  const p = cast(e);
+  if (p && p.action === 'canister' && service.stepId === 'pour') { pressing = service.press(); }
+});
+addEventListener('pointerup', (e) => {
+  if (pressing) { pressing = false; service.release(); down = null; return; }
+  if (down && (e.clientX - down.x) ** 2 + (e.clientY - down.y) ** 2 < 49) { const p = cast(e); if (p) service.click(p); }
+  down = null;
+});
+addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+
+// автопрогон: сам «кликает» нужную цель
+const want = () => service.stepIds[service.stepIndex];
+function autoTick() {
+  if (!service.active || service.busy) return;
+  const id = service.stepId;
+  if (id === 'wait' || id === 'lift' || id === 'lower') return;
+  if (id === 'pour') { service.press(); return; }
+  service.click({ action: id === 'lift' || id === 'lower' ? id : { hood_open: 'hood', hood_close: 'hood', cap_off: 'oilCap', cap_on: 'oilCap', pan: 'pan', pan_away: 'pan', lift: 'liftUp', lower: 'liftDown', drain: 'drainPlug', bolt_on: 'drainPlug', filter_off: 'oilFilter', filter_on: 'newFilter', take_can: 'canister', stick: 'dipstick' }[id] });
+}
+const params = new URLSearchParams(location.search);
+if (params.get('auto')) { ui.hideStart(); ui.setGarageTools(true); service.start(0); setInterval(autoTick, 500); }
+window.__t = { service, ui, car, garage, rig, camera, controls, start: () => { ui.hideStart(); ui.setGarageTools(true); service.start(0); }, auto: () => setInterval(autoTick, 500) };
+
+const clock = new THREE.Clock();
+function loop() {
+  requestAnimationFrame(loop);
+  const dt = Math.min(clock.getDelta(), 0.05), now = performance.now();
+  garage.api.update(dt);
+  car.group.position.y = garage.api.liftH;
+  service.update(dt, now);
+  if (camTween) {
+    const k = Math.min(1, (now - camTween.t0) / camTween.dur); const s = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+    camera.position.lerpVectors(camTween.fp, camTween.tp, s); controls.target.lerpVectors(camTween.ft, camTween.tt, s);
+    if (k >= 1) camTween = null;
+  }
+  controls.enabled = service.stepId !== 'pour';
+  controls.update();
+  renderer.render(scene, camera);
+}
+loop();
+</script>
+</body></html>

@@ -1,0 +1,784 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BMW E36 · Замена масла — гаражный симулятор</title>
+<style>
+  :root{ --acc:#ff9d2e; --panel:rgba(16,18,22,.84); --line:rgba(255,255,255,.09); }
+  *{box-sizing:border-box; margin:0}
+  html,body{height:100%; overflow:hidden; background:#0d0e11; font-family:"Segoe UI",system-ui,Roboto,Arial,sans-serif; color:#e8e6e0}
+  canvas{display:block}
+  #hud{position:fixed; inset:0; pointer-events:none; z-index:5}
+  .panel{position:absolute; background:var(--panel); border:1px solid var(--line); border-radius:12px; backdrop-filter:blur(8px)}
+  #title{left:16px; top:16px; padding:10px 14px}
+  #title b{color:var(--acc); font-size:15px}
+  #title span{display:block; font-size:11px; opacity:.65; margin-top:2px}
+  #stepsWrap{left:16px; top:78px; padding:10px 12px; width:260px; max-height:calc(100vh - 170px); overflow:auto}
+  #steps{list-style:none; padding:0; font-size:12.5px; line-height:1.55}
+  #steps li{padding:3px 6px 3px 24px; border-radius:7px; position:relative; color:#9aa; opacity:.55}
+  #steps li.done{opacity:.45; text-decoration:line-through; color:#7fbf8f}
+  #steps li.done::before{content:"✓"; position:absolute; left:6px; color:#4caf6d}
+  #steps li.cur{opacity:1; color:#fff; background:rgba(255,157,46,.14); outline:1px solid rgba(255,157,46,.35)}
+  #steps li.cur::before{content:"▶"; position:absolute; left:6px; color:var(--acc); font-size:10px; top:6px}
+  #timer{right:16px; top:16px; padding:8px 14px; font-variant-numeric:tabular-nums; font-size:15px; display:flex; gap:10px; align-items:center}
+  #mute{pointer-events:auto; cursor:pointer; border:none; background:none; color:#e8e6e0; font-size:16px; font-family:inherit}
+  #hint{left:50%; bottom:18px; transform:translateX(-50%); padding:10px 18px; font-size:14px; max-width:680px; text-align:center; white-space:nowrap}
+  #hint b{color:var(--acc)}
+  #toast{left:50%; bottom:70px; transform:translateX(-50%) translateY(12px); padding:9px 16px; font-size:13.5px; color:#ffd9a0; opacity:0; transition:.25s}
+  #toast.show{opacity:1; transform:translateX(-50%) translateY(0)}
+  #gauge{left:50%; bottom:118px; transform:translateX(-50%); width:290px; padding:8px 12px 10px; display:none}
+  #gauge small{font-size:11px; opacity:.7}
+  #gauge b{float:right; font-size:12px}
+  #gauge .bar{height:10px; background:#22262c; border-radius:6px; overflow:hidden; margin-top:6px}
+  #gauge .fill{height:100%; width:0%; background:linear-gradient(90deg,#c98a1e,#ffcf5e); border-radius:6px}
+  .overlay{position:fixed; inset:0; background:rgba(8,9,12,.78); display:flex; align-items:center; justify-content:center; z-index:20; backdrop-filter:blur(6px)}
+  .card{background:#14161b; border:1px solid var(--line); border-radius:16px; padding:34px 40px; max-width:540px; text-align:center; box-shadow:0 20px 60px rgba(0,0,0,.5)}
+  .card h1{font-size:26px; color:var(--acc); margin-bottom:6px}
+  .card h2{font-size:22px; color:#6fdc8c; margin-bottom:8px}
+  .card p{font-size:14px; opacity:.82; line-height:1.6; margin:8px 0}
+  .card .keys{font-size:12.5px; opacity:.62; margin:14px 0; line-height:1.8}
+  button.big{cursor:pointer; border:none; background:var(--acc); color:#191006; font-weight:700; font-size:15px; padding:12px 36px; border-radius:10px; font-family:inherit; margin-top:10px}
+  button.big:hover{filter:brightness(1.12)}
+  .stars{font-size:24px; letter-spacing:4px; color:#ffcf5e; margin:8px 0}
+  #win{display:none}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div id="hud">
+  <div class="panel" id="title"><b>🔧 СТО «БМВ-ГАРАЖ»</b><span>BMW E36 · замена масла · M52 · 6.5 л 5W-40</span></div>
+  <div class="panel" id="stepsWrap"><ol id="steps"></ol></div>
+  <div class="panel" id="timer"><span id="clock">00:00</span><button id="mute" title="Звук вкл/выкл">🔊</button></div>
+  <div class="panel" id="gauge"><small>Свежее масло</small><b id="liters">0.0 / 6.5 л</b><div class="bar"><div class="fill" id="litFill"></div></div></div>
+  <div class="panel" id="toast"></div>
+  <div class="panel" id="hint">Нажми «Начать работу»</div>
+</div>
+
+<div class="overlay" id="start">
+  <div class="card">
+    <h1>BMW E36: Замена масла</h1>
+    <p>Гаражный симулятор. Проведи полное ТО своими руками:<br>капот → слив отработки → новый фильтр → свежие 6.5 литра 5W-40.</p>
+    <div class="keys">🖱 ЛКМ (зажать) — вращать камеру · колесо — зум<br>👆 Клик по подсвеченной детали — действие<br>🛢 Шаг «Залей масло»: зажми и держи ЛКМ на канистре</div>
+    <button class="big" id="startBtn">Начать работу</button>
+  </div>
+</div>
+
+<div class="overlay" id="win">
+  <div class="card">
+    <h2>✅ Работа сдана!</h2>
+    <div class="stars" id="starRow"></div>
+    <p id="winText"></p>
+    <p style="opacity:.6">Двигатель M52 запущен, E36 доволен.<br>Следующая замена — через 10 000 км.</p>
+    <button class="big" onclick="location.reload()">Ещё раз</button>
+  </div>
+</div>
+
+<script type="importmap">
+{"imports":{
+  "three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+}}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+
+/* ============================ БАЗА ============================ */
+const $=id=>document.getElementById(id);
+const canvas=$('c');
+const renderer=new THREE.WebGLRenderer({canvas,antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.setSize(innerWidth,innerHeight);
+renderer.shadowMap.enabled=true;
+renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0x101216);
+scene.fog=new THREE.Fog(0x101216,16,44);
+
+const camera=new THREE.PerspectiveCamera(55,innerWidth/innerHeight,0.1,120);
+camera.position.set(6.2,3.4,6.0);
+
+const controls=new OrbitControls(camera,canvas);
+controls.target.set(0,0.9,0);
+controls.enableDamping=true; controls.dampingFactor=0.08;
+controls.minDistance=1.6; controls.maxDistance=14;
+controls.minPolarAngle=0.05; controls.maxPolarAngle=1.66;
+controls.enablePan=false;
+controls.autoRotate=true; controls.autoRotateSpeed=0.8;
+controls.addEventListener('start',()=>{camTween=null;});
+
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
+
+/* свет */
+scene.add(new THREE.HemisphereLight(0x93a7c8,0x2b241c,0.7));
+const sun=new THREE.DirectionalLight(0xfff1dc,1.8);
+sun.position.set(6,9,4); sun.castShadow=true;
+sun.shadow.mapSize.set(2048,2048);
+const sc=sun.shadow.camera; sc.left=-7; sc.right=7; sc.top=7; sc.bottom=-7; sc.near=1; sc.far=26;
+sun.shadow.bias=-0.0004;
+scene.add(sun);
+const lampLight=new THREE.PointLight(0xffe9c4,10,12,2);
+lampLight.position.set(0,3.6,0); scene.add(lampLight);
+
+/* ============================ МАТЕРИАЛЫ ============================ */
+const M={
+  paint:new THREE.MeshStandardMaterial({color:0x2b5fd9,roughness:.35,metalness:.25}),
+  dark:new THREE.MeshStandardMaterial({color:0x15181c,roughness:.9}),
+  darker:new THREE.MeshStandardMaterial({color:0x0c0e10,roughness:.95}),
+  glass:new THREE.MeshStandardMaterial({color:0x0d141c,roughness:.15,metalness:.2,transparent:true,opacity:.85}),
+  chrome:new THREE.MeshStandardMaterial({color:0xc9ccd1,roughness:.3,metalness:.6}),
+  rubber:new THREE.MeshStandardMaterial({color:0x1a1a1a,roughness:.95}),
+  rim:new THREE.MeshStandardMaterial({color:0xb9bfc7,roughness:.35,metalness:.5}),
+  alu:new THREE.MeshStandardMaterial({color:0x9aa0a8,roughness:.5,metalness:.4}),
+  vcov:new THREE.MeshStandardMaterial({color:0xaeb4bb,roughness:.45,metalness:.35}),
+  capY:new THREE.MeshStandardMaterial({color:0xf6c418,roughness:.5}),
+  fOld:new THREE.MeshStandardMaterial({color:0x9a5212,roughness:.8}),
+  fNew:new THREE.MeshStandardMaterial({color:0x1f6fe0,roughness:.5}),
+  oilDark:new THREE.MeshStandardMaterial({color:0x3a2508,roughness:.35}),
+  oilFresh:new THREE.MeshStandardMaterial({color:0xd09020,roughness:.3}),
+  red:new THREE.MeshStandardMaterial({color:0xb02020,roughness:.7}),
+  panel:new THREE.MeshStandardMaterial({color:0x22262c,roughness:.6}),
+  wall:new THREE.MeshStandardMaterial({color:0x2b2e34,roughness:.95}),
+  concrete:new THREE.MeshStandardMaterial({color:0xffffff,roughness:.95}),
+};
+
+function box(w,h,d,mat,x,y,z,parent=scene){
+  const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat);
+  m.position.set(x,y,z); m.castShadow=true; m.receiveShadow=true; parent.add(m); return m;
+}
+function cyl(rt,rb,h,seg,mat,x,y,z,parent=scene){
+  const m=new THREE.Mesh(new THREE.CylinderGeometry(rt,rb,h,seg),mat);
+  m.position.set(x,y,z); m.castShadow=true; m.receiveShadow=true; parent.add(m); return m;
+}
+
+/* ============================ ГАРАЖ ============================ */
+(function garage(){
+  const c=document.createElement('canvas'); c.width=c.height=256;
+  const g=c.getContext('2d');
+  g.fillStyle='#3a3e45'; g.fillRect(0,0,256,256);
+  g.fillStyle='#42464e'; g.fillRect(0,0,128,128); g.fillRect(128,128,128,128);
+  g.strokeStyle='rgba(0,0,0,.22)'; g.lineWidth=3;
+  g.strokeRect(0,0,256,256); g.beginPath(); g.moveTo(128,0); g.lineTo(128,256); g.moveTo(0,128); g.lineTo(256,128); g.stroke();
+  const tex=new THREE.CanvasTexture(c);
+  tex.wrapS=tex.wrapT=THREE.RepeatWrapping; tex.repeat.set(12,12); tex.colorSpace=THREE.SRGBColorSpace;
+  M.concrete.map=tex; M.concrete.color.set(0xbbbbbb);
+  const floor=new THREE.Mesh(new THREE.PlaneGeometry(42,42),M.concrete);
+  floor.rotation.x=-Math.PI/2; floor.receiveShadow=true; scene.add(floor);
+
+  const back=new THREE.Mesh(new THREE.PlaneGeometry(42,9),M.wall);
+  back.position.set(0,4.5,-8); back.receiveShadow=true; scene.add(back);
+  const side=new THREE.Mesh(new THREE.PlaneGeometry(42,9),M.wall);
+  side.rotation.y=Math.PI/2; side.position.set(-10,4.5,0); side.receiveShadow=true; scene.add(side);
+
+  // логотип BMW на стене
+  const rc=document.createElement('canvas'); rc.width=rc.height=256;
+  const r=rc.getContext('2d');
+  r.fillStyle='#0a0a0a'; r.beginPath(); r.arc(128,128,126,0,7); r.fill();
+  r.fillStyle='#3d6bb5'; r.beginPath(); r.moveTo(128,128); r.arc(128,128,88,-Math.PI/2,0); r.fill();
+  r.fillStyle='#e8e8e8'; r.beginPath(); r.moveTo(128,128); r.arc(128,128,88,0,Math.PI/2); r.fill();
+  r.fillStyle='#e8e8e8'; r.beginPath(); r.moveTo(128,128); r.arc(128,128,88,Math.PI,Math.PI*1.5); r.fill();
+  r.fillStyle='#3d6bb5'; r.beginPath(); r.moveTo(128,128); r.arc(128,128,88,Math.PI*1.5,Math.PI*2); r.fill();
+  const rtex=new THREE.CanvasTexture(rc); rtex.colorSpace=THREE.SRGBColorSpace;
+  const roundel=new THREE.Mesh(new THREE.PlaneGeometry(1.3,1.3),new THREE.MeshStandardMaterial({map:rtex,roughness:.6}));
+  roundel.position.set(1.5,3.4,-7.95); scene.add(roundel);
+
+  // плакат
+  const pc=document.createElement('canvas'); pc.width=512; pc.height=256;
+  const p=pc.getContext('2d');
+  p.fillStyle='#e07818'; p.fillRect(0,0,512,256);
+  p.fillStyle='#14161b'; p.fillRect(12,12,488,232);
+  p.fillStyle='#ffcf5e'; p.font='bold 52px Arial'; p.textAlign='center';
+  p.fillText('OIL SERVICE',256,110);
+  p.fillStyle='#e8e6e0'; p.font='30px Arial';
+  p.fillText('CASTROL 5W-40 · 6.5 L',256,170);
+  const ptex=new THREE.CanvasTexture(pc); ptex.colorSpace=THREE.SRGBColorSpace;
+  const poster=new THREE.Mesh(new THREE.PlaneGeometry(2.4,1.2),new THREE.MeshStandardMaterial({map:ptex,roughness:.8}));
+  poster.position.set(-2.6,3.3,-7.95); scene.add(poster);
+
+  // верстак-шкаф
+  const cab=box(1.3,1.6,0.6,M.red,-5.2,0.8,-6.2);
+  for(let i=0;i<4;i++){ box(1.16,0.02,0.62,M.darker,-5.2,0.35+i*0.34,-6.19); }
+  // бочки
+  cyl(0.36,0.36,0.95,20,new THREE.MeshStandardMaterial({color:0x1f5fa8,roughness:.6}),-5.4,0.475,-3.4);
+  cyl(0.36,0.36,0.95,20,new THREE.MeshStandardMaterial({color:0x2a2e34,roughness:.6}),-4.4,0.475,-3.0);
+  cyl(0.36,0.36,0.95,20,new THREE.MeshStandardMaterial({color:0x1f5fa8,roughness:.6}),-5.0,0.475,-2.2);
+  // стопка покрышек
+  for(let i=0;i<3;i++) cyl(0.34,0.34,0.2,20,M.rubber,5.6,0.12+i*0.21,-3.5);
+
+  // лампа под потолком
+  cyl(0.25,0.25,0.08,20,M.darker,0,3.9,0);
+  const bulb=new THREE.Mesh(new THREE.CircleGeometry(0.2,20),new THREE.MeshBasicMaterial({color:0xffe9c4}));
+  bulb.rotation.x=Math.PI/2; bulb.position.set(0,3.85,0); scene.add(bulb);
+})();
+
+/* ============================ ПОДЪЁМНИК ============================ */
+const lifted=new THREE.Group(); scene.add(lifted);
+const platform=box(4.2,0.08,1.42,M.panel,0,0.30,0,lifted);
+const padMat=new THREE.MeshStandardMaterial({color:0x33373d,roughness:.7});
+[[-1.3,-0.6],[1.3,-0.6],[-1.3,0.6],[1.3,0.6]].forEach(([x,z])=>cyl(0.1,0.1,0.05,12,padMat,x,0.36,z,lifted));
+box(0.85,0.06,1.5,M.darker,-0.95,0.03,0);
+box(0.85,0.06,1.5,M.darker,0.95,0.03,0);
+const armMat=new THREE.MeshStandardMaterial({color:0xc23b22,roughness:.55,metalness:.3});
+const arm1=new THREE.Mesh(new THREE.BoxGeometry(2.2,0.07,0.1),armMat);
+const arm2=new THREE.Mesh(new THREE.BoxGeometry(2.2,0.07,0.1),armMat);
+arm1.castShadow=arm2.castShadow=true;
+const armG1=new THREE.Group(), armG2=new THREE.Group();
+armG1.position.set(0,0.13,0.55); armG2.position.set(0,0.13,-0.55);
+armG1.add(arm1); armG2.add(arm2); scene.add(armG1,armG2);
+const pin=cyl(0.05,0.05,1.2,10,M.dark,0,0.13,0);
+// рабочая подсветка под машиной — включается на подъёмнике
+const workLight=new THREE.PointLight(0xffe9c4,6,5,2);
+workLight.position.set(1.4,0.9,0); lifted.add(workLight);
+function setLift(y){
+  lifted.position.y=y;
+  const span=0.26+y;
+  const th=Math.asin(Math.min(0.99,span/2.2));
+  armG1.position.y=armG2.position.y=span/2;
+  armG1.rotation.z=th; armG2.rotation.z=-th;
+  pin.position.y=span/2;
+}
+setLift(0);
+
+/* ============================ BMW E36 ============================ */
+const car=new THREE.Group(); lifted.add(car);
+
+/* кузов: зад+центр цельные, перед — открытый моторный отсек */
+box(2.82,0.52,1.66,M.paint,-0.79,0.63,0,car);                 // основная секция
+box(1.58,0.52,0.08,M.paint,1.41,0.63,0.79,car);               // правая стенка отсека
+box(1.58,0.52,0.08,M.paint,1.41,0.63,-0.79,car);              // левая стенка
+box(0.08,0.52,1.66,M.paint,2.16,0.63,0,car);                  // передняя панель
+box(1.58,0.04,1.5,M.darker,1.41,0.39,0,car);                  // дно отсека
+box(4.3,0.1,1.66,M.darker,0,0.42,0,car);                      // порог/дно кузова
+
+/* стекло, крыша, стойки */
+box(1.85,0.34,1.58,M.glass,-0.45,1.06,0,car);
+box(1.75,0.05,1.5,M.paint,-0.45,1.255,0,car);
+const wsh=box(0.55,0.05,1.52,M.glass,0.445,1.065,0,car); wsh.rotation.z=-0.785;
+const rws=box(0.6,0.05,1.5,M.glass,-1.51,1.065,0,car); rws.rotation.z=0.63;
+box(2.9,0.055,0.03,M.dark,-0.3,0.42,0.845,car);               // молдинги по бортам
+box(2.9,0.055,0.03,M.dark,-0.3,0.42,-0.845,car);
+
+/* капот (петля у лобового) */
+const hoodGeo=new THREE.BoxGeometry(1.48,0.05,1.52); hoodGeo.translate(0.74,0,0);
+const hood=new THREE.Mesh(hoodGeo,M.paint);
+hood.position.set(0.62,0.915,0); hood.castShadow=true; hood.receiveShadow=true; car.add(hood);
+
+/* бампера, оптика, решётка */
+box(0.35,0.28,1.7,M.dark,2.28,0.42,0,car);
+box(0.35,0.28,1.7,M.dark,-2.28,0.42,0,car);
+box(0.06,0.16,0.24,M.dark,2.22,0.66,0.14,car);
+box(0.06,0.16,0.24,M.dark,2.22,0.66,-0.14,car);
+box(0.05,0.12,0.38,new THREE.MeshStandardMaterial({color:0xdfe8ee,emissive:0x666a70,emissiveIntensity:.4,roughness:.3}),2.2,0.7,0.52,car);
+box(0.05,0.12,0.38,new THREE.MeshStandardMaterial({color:0xdfe8ee,emissive:0x666a70,emissiveIntensity:.4,roughness:.3}),2.2,0.7,-0.52,car);
+box(0.05,0.14,0.42,new THREE.MeshStandardMaterial({color:0xc01818,emissive:0x500000,emissiveIntensity:.5,roughness:.4}),-2.22,0.68,0.52,car);
+box(0.05,0.14,0.42,new THREE.MeshStandardMaterial({color:0xc01818,emissive:0x500000,emissiveIntensity:.5,roughness:.4}),-2.22,0.68,-0.52,car);
+box(0.1,0.07,0.16,M.paint,0.6,1.0,0.88,car);
+box(0.1,0.07,0.16,M.paint,0.6,1.0,-0.88,car);
+
+/* выхлоп */
+const exha=cyl(0.042,0.042,1.7,10,M.dark,-1.3,0.24,-0.5,car); exha.rotation.z=Math.PI/2;
+cyl(0.055,0.05,0.18,12,M.chrome,-2.12,0.24,-0.5,car).rotation.z=Math.PI/2;
+
+/* колёса */
+const wheels=[];
+function wheel(x,z){
+  const g=new THREE.Group();
+  const t=cyl(0.30,0.30,0.21,24,M.rubber,0,0,0,g); t.rotation.x=Math.PI/2;
+  const r=cyl(0.17,0.17,0.22,16,M.rim,0,0,0,g); r.rotation.x=Math.PI/2;
+  g.position.set(x,0.30,z); car.add(g); wheels.push(g);
+}
+wheel(1.35,0.80); wheel(1.35,-0.80); wheel(-1.35,0.80); wheel(-1.35,-0.80);
+
+/* двигатель M52 */
+box(0.62,0.42,0.62,M.alu,1.30,0.60,0,car);
+box(0.56,0.09,0.54,M.vcov,1.30,0.82,0,car);
+box(0.4,0.12,0.2,M.dark,1.15,0.62,-0.38,car);
+cyl(0.09,0.09,0.16,14,M.dark,1.55,0.62,-0.3,car);
+box(0.3,0.3,0.34,M.dark,1.55,0.6,0.34,car);
+
+/* масляный поддон + сливная пробка */
+box(0.55,0.14,0.42,M.alu,1.35,0.30,0,car);
+const boltHome=new THREE.Vector3(1.45,0.215,0);
+const drainBolt=cyl(0.034,0.034,0.05,6,M.chrome,boltHome.x,boltHome.y,boltHome.z,car);
+const boltHole=cyl(0.036,0.036,0.02,6,M.darker,boltHome.x,boltHome.y+0.01,boltHome.z,car);
+boltHole.visible=false;
+
+/* заливная крышка */
+const capHome=new THREE.Vector3(1.42,0.879,-0.12);
+const oilCap=cyl(0.05,0.055,0.028,14,M.capY,capHome.x,capHome.y,capHome.z,car);
+const fillerHole=cyl(0.046,0.046,0.014,14,M.darker,capHome.x,capHome.y-0.008,capHome.z,car);
+fillerHole.visible=false;
+const floatPos=new THREE.Vector3(1.14,1.06,-0.34);
+
+/* щуп */
+const stickHome=new THREE.Vector3(1.08,0.80,0.24);
+const dipstick=new THREE.Mesh(new THREE.CylinderGeometry(0.011,0.011,0.15,8),M.dark);
+dipstick.position.copy(stickHome); dipstick.castShadow=true; car.add(dipstick);
+const ring=new THREE.Mesh(new THREE.TorusGeometry(0.03,0.008,8,16),M.capY);
+ring.rotation.x=Math.PI/2; ring.position.set(0,0.085,0); dipstick.add(ring);
+const tip=new THREE.Mesh(new THREE.CylinderGeometry(0.012,0.012,0.05,8),M.oilFresh);
+tip.position.set(0,0.06,0); tip.visible=false; dipstick.add(tip);
+
+/* масляный фильтр */
+const fOldHome=new THREE.Vector3(1.62,0.70,0.30);
+const filterOld=cyl(0.075,0.075,0.2,18,M.fOld,fOldHome.x,fOldHome.y,fOldHome.z,car);
+const filterHole=cyl(0.05,0.05,0.03,12,M.darker,fOldHome.x,fOldHome.y-0.08,fOldHome.z,car);
+filterHole.visible=false;
+const filterNew=cyl(0.075,0.075,0.2,18,M.fNew,fOldHome.x,fOldHome.y,fOldHome.z,car);
+filterNew.visible=false;
+
+/* ============================ ЁМКОСТЬ И КАНИСТРА ============================ */
+const pan=box(0.72,0.055,0.6,M.panel,1.45,0.028,0.10);
+const oilPool=new THREE.Mesh(new THREE.CircleGeometry(0.30,32),M.oilDark);
+oilPool.rotation.x=-Math.PI/2; oilPool.position.set(1.45,0.058,0.10);
+oilPool.scale.setScalar(0.001); oilPool.receiveShadow=true; scene.add(oilPool);
+
+const bottle=new THREE.Mesh(new THREE.CylinderGeometry(0.13,0.14,0.36,18),M.fNew);
+bottle.castShadow=true; bottle.visible=false; scene.add(bottle);
+const bCap=cyl(0.05,0.05,0.07,10,M.dark,0,0.21,0,bottle);
+const band=cyl(0.145,0.145,0.1,18,new THREE.MeshStandardMaterial({color:0xe8e6e0,roughness:.6}),0,-0.04,0,bottle);
+const spout=new THREE.Object3D(); spout.position.set(0,0.26,0); bottle.add(spout);
+const bottleHome=new THREE.Vector3(1.74,1.32,-0.12);
+const bottleFrom=new THREE.Vector3(2.3,1.9,0.5);
+
+/* кнопка подъёмника */
+box(0.24,0.95,0.24,M.dark,-2.7,0.475,1.6);
+box(0.34,0.3,0.22,M.panel,-2.7,1.10,1.6);
+const liftBtn=cyl(0.062,0.062,0.045,14,new THREE.MeshStandardMaterial({color:0x20c040,emissive:0x0a4020,emissiveIntensity:.6,roughness:.4}),-2.7,1.28,1.6);
+
+/* ============================ ИНТЕРАКТИВ ============================ */
+const interactables=[];
+function reg(mesh,action){
+  // каждому интерактивному объекту — свой материал, чтобы подсветка не красила весь кузов
+  mesh.material=Array.isArray(mesh.material)?mesh.material[0].clone():mesh.material.clone();
+  mesh.userData.action=action; interactables.push(mesh); return mesh;
+}
+reg(hood,'hood'); reg(oilCap,'oilCap'); reg(liftBtn,'liftBtn');
+reg(drainBolt,'drainBolt'); reg(boltHole,'boltHole');
+reg(filterOld,'filterOld'); reg(filterHole,'filterHole'); reg(filterNew,'filterNew');
+reg(dipstick,'dipstick'); reg(ring,'dipstick'); reg(bottle,'bottle');
+
+function isShown(o){ while(o){ if(!o.visible) return false; o=o.parent; } return true; }
+
+/* ============================ ЗВУК ============================ */
+let AC=null, master=null, muted=false, noiseBuf=null;
+function audio(){
+  if(!AC){ AC=new (window.AudioContext||window.webkitAudioContext)(); master=AC.createGain(); master.gain.value=.55; master.connect(AC.destination); }
+  if(AC.state==='suspended') AC.resume();
+}
+function noiseSrc(){
+  if(!noiseBuf){ noiseBuf=AC.createBuffer(1,AC.sampleRate,AC.sampleRate); const d=noiseBuf.getChannelData(0); for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1; }
+  const s=AC.createBufferSource(); s.buffer=noiseBuf; s.loop=true; return s;
+}
+function blip(f=520,d=.08,type='triangle',v=.2){
+  if(!AC||muted) return; const t=AC.currentTime;
+  const o=AC.createOscillator(),g=AC.createGain();
+  o.type=type; o.frequency.value=f;
+  g.gain.setValueAtTime(0,t); g.gain.linearRampToValueAtTime(v,t+.006); g.gain.exponentialRampToValueAtTime(.0001,t+d);
+  o.connect(g).connect(master); o.start(t); o.stop(t+d+.05);
+}
+function tickSound(){
+  if(!AC||muted) return; const t=AC.currentTime;
+  const n=noiseSrc(),f=AC.createBiquadFilter(),g=AC.createGain();
+  f.type='bandpass'; f.frequency.value=2200+Math.random()*1500; f.Q.value=6;
+  g.gain.setValueAtTime(0,t); g.gain.linearRampToValueAtTime(.16,t+.002); g.gain.exponentialRampToValueAtTime(.0001,t+.04);
+  n.connect(f).connect(g).connect(master); n.start(t); n.stop(t+.07);
+}
+function ratchet(dur){ const n=Math.max(4,Math.round(dur*13)); for(let i=0;i<n;i++) setTimeout(tickSound,i*1000*dur/n); }
+function flowNoise(freq){
+  const n=noiseSrc(),f=AC.createBiquadFilter(),g=AC.createGain();
+  f.type='lowpass'; f.frequency.value=freq; g.gain.value=0;
+  n.connect(f).connect(g).connect(master); n.start();
+  return { set(v){ g.gain.linearRampToValueAtTime(v,AC.currentTime+.15); },
+           stop(){ g.gain.linearRampToValueAtTime(0,AC.currentTime+.2); setTimeout(()=>{try{n.stop()}catch(e){}},400); } };
+}
+let drainFlow=null, pourFlow=null;
+function engineStart(){
+  if(!AC||muted) return; const t=AC.currentTime;
+  const n=noiseSrc(),nf=AC.createBiquadFilter(),ng=AC.createGain();
+  nf.type='bandpass'; nf.frequency.value=900; nf.Q.value=1.2;
+  ng.gain.setValueAtTime(0,t); ng.gain.linearRampToValueAtTime(.25,t+.03); ng.gain.exponentialRampToValueAtTime(.0001,t+.55);
+  n.connect(nf).connect(ng).connect(master); n.start(t); n.stop(t+.6);
+  const o=AC.createOscillator(),og=AC.createGain();
+  o.type='sawtooth';
+  o.frequency.setValueAtTime(28,t+.35);
+  o.frequency.exponentialRampToValueAtTime(88,t+1.6);
+  o.frequency.setValueAtTime(84,t+2.6);
+  o.frequency.exponentialRampToValueAtTime(58,t+3.9);
+  og.gain.setValueAtTime(0,t+.35); og.gain.linearRampToValueAtTime(.22,t+.9);
+  og.gain.setValueAtTime(.17,t+2.8); og.gain.linearRampToValueAtTime(0,t+4.0);
+  const lfo=AC.createOscillator(),lg=AC.createGain();
+  lfo.frequency.value=10; lg.gain.value=.06;
+  lfo.connect(lg).connect(og.gain); lfo.start(t+.35); lfo.stop(t+4.0);
+  o.connect(og).connect(master); o.start(t+.35); o.stop(t+4.1);
+}
+$('mute').onclick=()=>{ muted=!muted; $('mute').textContent=muted?'🔇':'🔊'; if(master) master.gain.value=muted?0:.55; };
+
+/* ============================ СТРУИ МАСЛА ============================ */
+function makeStream(color,size,count){
+  const mat=new THREE.MeshStandardMaterial({color,roughness:.35});
+  const geo=new THREE.SphereGeometry(0.016,6,6);
+  const pool=[];
+  for(let i=0;i<count;i++){ const m=new THREE.Mesh(geo,mat); m.visible=false; scene.add(m); pool.push({m,on:false,vel:new THREE.Vector3(),kill:0}); }
+  let acc=0;
+  const v=new THREE.Vector3();
+  return {
+    update(dt,rate,from,killY){
+      if(rate>0){ acc+=dt*rate; while(acc>=1){ acc-=1;
+        const d=pool.find(p=>!p.on); if(!d) break;
+        d.on=true; d.m.visible=true;
+        d.m.position.set(from.x+(Math.random()-.5)*.03,from.y,from.z+(Math.random()-.5)*.03);
+        d.m.scale.setScalar(size*(0.7+Math.random()*.6));
+        d.vel.set((Math.random()-.5)*.08,-0.25,(Math.random()-.5)*.08);
+        d.kill=killY;
+      } }
+      for(const p of pool) if(p.on){
+        p.vel.y-=7*dt;
+        p.m.position.addScaledVector(p.vel,dt);
+        if(p.m.position.y<=p.kill){ p.on=false; p.m.visible=false; }
+      }
+    }
+  };
+}
+const drainStream=makeStream(0x3a2508,1.1,60);
+const pourStream=makeStream(0xd09020,0.9,50);
+
+/* ============================ UI ============================ */
+const hintEl=$('hint'), toastEl=$('toast'), clockEl=$('clock');
+let toastTimer=null;
+function toast(msg){ toastEl.textContent=msg; toastEl.classList.add('show'); clearTimeout(toastTimer); toastTimer=setTimeout(()=>toastEl.classList.remove('show'),2800); }
+const WRONGS=['Не та деталь — смотри на подсветку 👀','Механик хмурится: сейчас это не нужно','Это BMW, тут всё строго по регламенту 😉','Сначала закончи текущий шаг'];
+let wrongIdx=0;
+
+const STEPS=[
+ {id:'hood_open', text:'Открой капот',                                   target:'hood',      pos:[4.2,2.4,3.2],  tgt:[1.3,1.0,0]},
+ {id:'cap_off',   text:'Открути масляную заливную крышку',               target:'oilCap',    pos:[2.6,2.1,1.5],  tgt:[1.35,0.95,0]},
+ {id:'lift',      text:'Подними машину на подъёмнике (красная кнопка)',  target:'liftBtn',   pos:[-4.4,2.0,3.6], tgt:[-1.4,0.9,1.2]},
+ {id:'drain',     text:'Открути сливную пробку под поддоном',            target:'drainBolt', pos:[3.4,1.15,2.2], tgt:[1.45,1.40,0]},
+ {id:'filter_off',text:'Сними старый масляный фильтр',                   target:'filterOld', pos:[3.3,2.5,2.3],  tgt:[1.62,1.85,0.3]},
+ {id:'filter_on', text:'Установи новый фильтр',                         target:'filterHole',pos:[3.3,2.5,2.3],  tgt:[1.62,1.85,0.3]},
+ {id:'bolt_on',   text:'Закрути сливную пробку на место',                target:'boltHole',  pos:[3.1,1.15,2.0], tgt:[1.45,1.40,0]},
+ {id:'lower',     text:'Опусти машину',                                  target:'liftBtn',   pos:[-4.4,2.2,3.6], tgt:[0,0.9,0]},
+ {id:'pour',      text:'Залей масло — зажми и держи ЛКМ на канистре',    target:'bottle',    pos:[2.3,2.1,1.4],  tgt:[1.4,1.05,-0.1]},
+ {id:'stick',     text:'Проверь уровень щупом',                          target:'dipstick',  pos:[2.1,2.0,1.3],  tgt:[1.1,0.9,0.2]},
+ {id:'cap_on',    text:'Закрути заливную крышку обратно',                target:'oilCap',    pos:[2.4,2.0,1.3],  tgt:[1.42,0.92,-0.12]},
+ {id:'hood_close',text:'Закрой капот — готово!',                         target:'hood',      pos:[4.4,2.3,3.2],  tgt:[1.3,0.95,0]},
+];
+const stepsOl=$('steps');
+STEPS.forEach(s=>{ const li=document.createElement('li'); li.textContent=s.text; stepsOl.appendChild(li); });
+
+/* ============================ СОСТОЯНИЕ ============================ */
+const state={started:false,done:false,stepIndex:-1,busy:false,pouring:false,lit:0,driving:false,litersDone:false};
+let startTime=0, elapsed=0;
+const anims=[]; let camTween=null;
+const clock=new THREE.Clock();
+const ease=k=>k<0.5?2*k*k:1-Math.pow(-2*k+2,2)/2;
+// твины на абсолютном времени — не сбиваются при троттлинге rAF
+function tween(dur,fn,onDone){ anims.push({t0:performance.now(),dur:dur*1000,fn,onDone}); }
+
+let hl=null;
+function setHighlight(mesh){
+  clearHighlight();
+  if(!mesh) return;
+  const mat=Array.isArray(mesh.material)?mesh.material[0]:mesh.material;
+  hl={mesh,mat,em:mat.emissive.clone(),int:mat.emissiveIntensity};
+  mat.emissive.setHex(0xff9d2e);
+}
+function clearHighlight(){ if(hl){ hl.mat.emissive.copy(hl.em); hl.mat.emissiveIntensity=hl.int; hl=null; } }
+
+function findByAction(a){ return interactables.find(m=>m.userData.action===a&&isShown(m)); }
+
+function setStep(i){
+  state.stepIndex=i;
+  [...stepsOl.children].forEach((li,j)=>{ li.className=j<i?'done':(j===i?'cur':''); });
+  if(i>=STEPS.length){ return; }
+  const s=STEPS[i];
+  hintEl.innerHTML=`Шаг ${i+1}/${STEPS.length}: <b>${s.text}</b>`;
+  setHighlight(findByAction(s.target));
+  camTween={t0:performance.now(),dur:1150,fp:camera.position.clone(),tp:new THREE.Vector3(...s.pos),ft:controls.target.clone(),tt:new THREE.Vector3(...s.tgt)};
+  if(s.id==='pour'){ $('gauge').style.display='block'; updateGauge(); }
+  else { $('gauge').style.display='none'; }
+  if(s.id==='lift'){ liftBtn.material.color.setHex(0x20c040); liftBtn.material.emissive.setHex(0x0a4020); }
+  if(s.id==='lower'){ liftBtn.material.color.setHex(0x2e7fd0); liftBtn.material.emissive.setHex(0x0a2a50); }
+}
+
+function fmt(t){ const m=Math.floor(t/60),s=Math.floor(t%60); return String(m).padStart(2,'0')+':'+String(s).padStart(2,'0'); }
+function updateGauge(){ $('liters').textContent=`${Math.min(6.5,state.lit).toFixed(1)} / 6.5 л`; $('litFill').style.width=(Math.min(6.5,state.lit)/6.5*100)+'%'; }
+
+/* ============================ ШАГИ ============================ */
+function nextStep(){ state.busy=false; setStep(state.stepIndex+1); }
+
+function doStep(){
+  if(state.busy) return; state.busy=true;
+  const id=STEPS[state.stepIndex].id;
+  switch(id){
+    case 'hood_open':
+      ratchet(.9);
+      tween(.9,k=>hood.rotation.z=k*0.95,()=>{ blip(600); toast('Капот открыт — доступ к M52 получен'); nextStep(); });
+      break;
+    case 'cap_off':
+      ratchet(.7);
+      tween(.7,k=>{ oilCap.rotation.y=k*Math.PI*3; oilCap.position.y=capHome.y+k*0.02; },()=>{
+        oilCap.userData.action='cap_on';
+        tween(.4,k=>oilCap.position.lerpVectors(capHome,floatPos,k),()=>{ oilCap.userData.float=true; });
+        toast('Крышку открутил — система «дышит», отработка сольётся ровно');
+        nextStep();
+      });
+      break;
+    case 'lift':
+      blip(700);
+      tween(1.7,k=>setLift(ease(k)*1.15),()=>{ toast('Машина поднята. Теперь загляни под поддон'); nextStep(); });
+      break;
+    case 'drain':
+      ratchet(.9);
+      tween(.9,k=>{ drainBolt.rotation.y=k*12; drainBolt.position.y=boltHome.y-k*0.06; },()=>{
+        drainBolt.visible=false; boltHole.visible=true;
+        drainFlow=flowNoise(400); drainFlow.set(.12);
+        state.draining=true; state.drainStart=performance.now();
+        setTimeout(endDrain,4600);
+      });
+      break;
+    case 'filter_off':
+      ratchet(1);
+      tween(1.05,k=>{ filterOld.rotation.y=k*Math.PI*4; },()=>{
+        const s0=filterOld.position.clone();
+        const fEnd=new THREE.Vector3(1.58,0.10,0.22);
+        tween(.55,k=>{ filterOld.position.lerpVectors(s0,fEnd,k*k); filterOld.rotation.z=k*1.45; },()=>{
+          filterOld.userData.action=null;
+          filterHole.visible=true;
+          toast('Старый фильтр снят, немного масла стекло — это норма');
+          blip(400,.1);
+          nextStep();
+        });
+      });
+      break;
+    case 'filter_on':
+      blip(800);
+      filterHole.visible=false; filterNew.visible=true; filterNew.scale.setScalar(.01); filterNew.userData.action='filterNew';
+      tween(.6,k=>{ filterNew.scale.setScalar(Math.max(.01,k)); filterNew.rotation.y=k*Math.PI*2; },()=>{
+        filterNew.userData.action=null;
+        toast('Новый фильтр стоит. Уплотнительное кольцо смазано — молодец');
+        nextStep();
+      });
+      break;
+    case 'bolt_on':
+      ratchet(1);
+      boltHole.visible=false; drainBolt.visible=true;
+      tween(1,k=>{ drainBolt.position.y=boltHome.y-0.06+k*0.06; drainBolt.rotation.y=12*(1-k); },()=>{
+        drainBolt.rotation.y=0;
+        toast('Пробка закручена. От руки + четверть оборота — как по книжке');
+        blip(650);
+        nextStep();
+      });
+      break;
+    case 'lower':
+      blip(500);
+      tween(1.7,k=>setLift(1.15*(1-ease(k))),()=>{ toast('Машина на колёсах. Пора заливать масло'); nextStep(); });
+      break;
+    case 'pour':
+      bottle.visible=true; bottle.position.copy(bottleFrom); bottle.rotation.set(0,0,0);
+      tween(.6,k=>{ bottle.position.lerpVectors(bottleFrom,bottleHome,k); bottle.rotation.z=k*2.05; },()=>{
+        state.busy=false;
+        toast('Держи ЛКМ на канистре — льём до 6.5 л');
+      });
+      break;
+    case 'stick':
+      tween(.5,k=>{ dipstick.position.y=stickHome.y+k*0.16; dipstick.rotation.z=k*0.35; },()=>{
+        tip.visible=true; blip(880);
+        toast('Щуп вынут: уровень ровно между MIN и MAX ✅');
+        nextStep();
+      });
+      break;
+    case 'cap_on':
+      ratchet(.7);
+      oilCap.userData.float=false;
+      tween(.6,k=>{ oilCap.position.lerpVectors(floatPos,capHome,k); oilCap.rotation.y=oilCap.rotation.y+0.15; },()=>{
+        oilCap.position.copy(capHome); oilCap.rotation.y=0; oilCap.userData.action=null;
+        tween(.4,k=>{ dipstick.position.y=stickHome.y+0.16*(1-k); dipstick.rotation.z=0.35*(1-k); tip.visible=false; });
+        toast('Крышка и щуп на месте');
+        nextStep();
+      });
+      break;
+    case 'hood_close':
+      ratchet(.9);
+      tween(.9,k=>hood.rotation.z=0.95*(1-k),()=>{ blip(300,.12); toast('Капот закрыт. Запускаем!'); finish(); });
+      break;
+  }
+}
+
+function endDrain(){
+  if(drainFlow){ drainFlow.stop(); drainFlow=null; }
+  state.draining=false;
+  toast('6.5 л отработки в ёмкости. Отработано!');
+  blip(500);
+  nextStep();
+}
+
+function pourComplete(){
+  if(state.litersDone) return;
+  state.litersDone=true; state.pouring=false; state.busy=true;
+  controls.enabled=true;
+  if(pourFlow){ pourFlow.stop(); pourFlow=null; }
+  $('gauge').style.display='none';
+  bottle.userData.action=null;
+  const p0=bottle.position.clone(), r0=bottle.rotation.z;
+  tween(.6,k=>{ bottle.position.set(p0.x+k*1.4,p0.y+k*0.8,p0.z); bottle.rotation.z=r0-k*1.2; bottle.scale.setScalar(1-k*0.6); },()=>{
+    bottle.visible=false;
+    toast('Залито 6.5 л 5W-40 — по горлышко. Работаем дальше');
+    state.busy=false; nextStep();
+  });
+}
+
+function finish(){
+  state.done=true; state.busy=true;
+  clearHighlight();
+  hintEl.innerHTML='<b>Готово!</b> Слушаем двигатель…';
+  [...stepsOl.children].forEach(li=>li.className='done');
+  setTimeout(()=>{
+    engineStart(); blip(440);
+    state.driving=true; state.driveStart=performance.now();
+  },500);
+  setTimeout(showWin,3800);
+}
+function showWin(){
+  const t=elapsed;
+  const stars=t<240?3:(t<420?2:1);
+  $('starRow').textContent='⭐'.repeat(stars)+'☆'.repeat(3-stars);
+  $('winText').textContent=`Время: ${fmt(t)} · Замена масла на BMW E36 выполнена строго по регламенту.`;
+  $('win').style.display='flex';
+}
+
+/* ============================ КЛИКИ ============================ */
+const ray=new THREE.Raycaster(), ndc=new THREE.Vector2();
+let downPos=null;
+function pickAt(x,y){
+  ndc.set(x/innerWidth*2-1,-(y/innerHeight)*2+1);
+  ray.setFromCamera(ndc,camera);
+  const hits=ray.intersectObjects(interactables,false).filter(h=>isShown(h.object)&&h.object.userData.action);
+  return hits.length?hits[0].object:null;
+}
+canvas.addEventListener('pointerdown',e=>{
+  audio(); downPos={x:e.clientX,y:e.clientY};
+  if(state.started&&!state.done&&!state.busy&&STEPS[state.stepIndex]?.id==='pour'&&state.litersDone===false){
+    const o=pickAt(e.clientX,e.clientY);
+    if(o&&o.userData.action==='bottle'){
+      state.pouring=true; controls.enabled=false;
+      if(!pourFlow){ pourFlow=flowNoise(900); pourFlow.set(.13); }
+    }
+  }
+});
+addEventListener('pointerup',e=>{
+  if(state.pouring){ state.pouring=false; controls.enabled=true; if(pourFlow){ pourFlow.stop(); pourFlow=null; } }
+  else if(downPos){
+    const dx=e.clientX-downPos.x, dy=e.clientY-downPos.y;
+    if(dx*dx+dy*dy<49) handleClick(e.clientX,e.clientY);
+  }
+  downPos=null;
+});
+function handleClick(x,y){
+  if(!state.started||state.done||state.busy) return;
+  const o=pickAt(x,y);
+  if(!o) return;
+  if(o.userData.action===STEPS[state.stepIndex].target) doStep();
+  else { toast(WRONGS[wrongIdx++%WRONGS.length]); blip(220,.06,'square',.1); }
+}
+let mx=-1,my=-1;
+addEventListener('pointermove',e=>{ mx=e.clientX; my=e.clientY; });
+
+/* ============================ СТАРТ ============================ */
+$('startBtn').onclick=()=>{
+  audio();
+  $('start').style.display='none';
+  controls.autoRotate=false;
+  state.started=true; startTime=performance.now();
+  blip(700,.1);
+  setStep(0);
+};
+
+/* ============================ ОТЛАДКА (автопрогон) ============================ */
+window.__game={
+  state, STEPS, setLift, setStep, act:()=>doStep(),
+  auto(){
+    // если игра ещё не запущена — жмём «Начать»
+    const s=document.getElementById('start');
+    if(s && s.style.display!=='none') document.getElementById('startBtn').click();
+    if(state.done) return;
+    const iv=setInterval(()=>{
+      if(state.done){ clearInterval(iv); return; }
+      if(state.busy) return;
+      const id=STEPS[state.stepIndex]?.id;
+      if(id==='pour'){ state.lit=6.5; pourComplete(); return; }
+      if(id===undefined){ clearInterval(iv); return; }
+      doStep();
+    },1600);
+  }
+};
+
+/* ============================ ЦИКЛ ============================ */
+const drainSrc=new THREE.Vector3(), pourSrc=new THREE.Vector3();
+let frame=0;
+function loop(){
+  requestAnimationFrame(loop);
+  const dt=Math.min(clock.getDelta(),0.5);
+  const t=clock.elapsedTime;
+  const now=performance.now();
+  frame++;
+
+  /* анимации-твины (абсолютное время) */
+  for(let i=anims.length-1;i>=0;i--){
+    const a=anims[i];
+    const k=Math.min(1,(now-a.t0)/a.dur);
+    a.fn(ease(k));
+    if(k>=1){ anims.splice(i,1); a.onDone&&a.onDone(); }
+  }
+  /* камера-фокус */
+  if(camTween){
+    const k=ease(Math.min(1,(now-camTween.t0)/camTween.dur));
+    camera.position.lerpVectors(camTween.fp,camTween.tp,k);
+    controls.target.lerpVectors(camTween.ft,camTween.tt,k);
+    if(k>=1) camTween=null;
+  }
+  controls.update();
+
+  /* слив */
+  if(state.draining){
+    const dp=Math.min(1,(now-state.drainStart)/4600);
+    oilPool.scale.setScalar(0.12+dp*0.88);
+    drainBolt.getWorldPosition(drainSrc);
+    drainStream.update(dt,90,drainSrc,0.10);
+  }
+  /* залив */
+  if(state.pouring){
+    state.lit+=dt*2.0;
+    updateGauge();
+    spout.getWorldPosition(pourSrc);
+    pourStream.update(dt,45,pourSrc,0.93);
+    if(state.lit>=6.5){ state.lit=6.5; updateGauge(); pourComplete(); }
+  }
+  /* парящая крышка */
+  if(oilCap.userData.float){ oilCap.position.y=floatPos.y+Math.sin(t*3)*0.015; oilCap.rotation.y+=dt*1.5; }
+  /* пульс подсветки */
+  if(hl) hl.mat.emissiveIntensity=0.25+0.3*(0.5+0.5*Math.sin(t*5));
+  /* выезд */
+  if(state.driving){
+    const k=Math.min(1,(performance.now()-state.driveStart)/3200);
+    car.position.x=k*k*9;
+    wheels.forEach(w=>w.rotation.z+=dt*30*k);
+  }
+  /* курсор-подсказка */
+  if(frame%4===0&&state.started&&!state.done&&!state.busy&&mx>=0){
+    const o=pickAt(mx,my);
+    canvas.style.cursor=(o&&o.userData.action===STEPS[state.stepIndex]?.target)?'pointer':'grab';
+  }
+  /* таймер */
+  if(state.started&&!state.done){ elapsed=(performance.now()-startTime)/1000; clockEl.textContent=fmt(elapsed); }
+
+  renderer.render(scene,camera);
+}
+loop();
+</script>
+</body>
+</html>
