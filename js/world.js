@@ -3,6 +3,8 @@
 // дорожная сеть ~4.1 км: петля ~1.8 км + западная петля, трасса-хорда 9 м,
 // перемычка и две соединительные + подъездная от ворот гаража (x=3) на восток,
 // лес инстансами, поля, озеро, деревня, часовня, подсолнухи, стога, заборы, столбы.
+// Сезоны: api.setSeason('summer' | 'winter') — мгновенно и обратимо (снег, бледное
+// небо, близкий туман, приглушённый свет, белёсые кроны, замёрзшее озеро, снегопад).
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
@@ -93,20 +95,65 @@ export function createWorld(scene, renderer) {
   const aniso = renderer?.capabilities?.getMaxAnisotropy?.() ?? 4;
   const V3 = (x, y, z) => new THREE.Vector3(x, y, z);
 
-  /* ---------------- небо и свет ---------------- */
+  // Снег: белый с голубоватым шумом и редкими проталинами
+function drawSnow(g, W, H) {
+  g.fillStyle = '#eef3f8'; g.fillRect(0, 0, W, H);
+  for (let i = 0; i < 2000; i++) {
+    const t = Math.random();
+    g.fillStyle = t < 0.45 ? `rgba(255,255,255,${0.25 + Math.random() * 0.35})`
+      : t < 0.85 ? `rgba(210,224,238,${0.2 + Math.random() * 0.3})`
+        : `rgba(196,212,230,${0.15 + Math.random() * 0.25})`;
+    g.fillRect(Math.random() * W, Math.random() * H, 2 + Math.random() * 7, 1 + Math.random() * 4);
+  }
+  for (let i = 0; i < 22; i++) { // крупные мягкие голубоватые ложбины
+    g.fillStyle = 'rgba(184,202,222,0.10)';
+    g.beginPath(); g.arc(Math.random() * W, Math.random() * H, 16 + Math.random() * 40, 0, Math.PI * 2); g.fill();
+  }
+  for (let i = 0; i < 7; i++) { // редкие проталины
+    g.fillStyle = `rgba(122,116,94,${0.10 + Math.random() * 0.12})`;
+    g.beginPath(); g.arc(Math.random() * W, Math.random() * H, 7 + Math.random() * 16, 0, Math.PI * 2); g.fill();
+  }
+}
+
+/* ---------------- сезоны: лето (исходный вид) и зима ---------------- */
+// Исходные (летние) значения собраны здесь и используются при создании сцены —
+// setSeason просто переключает между этими двумя конфигами.
+const SEASON_SUMMER = {
+  snow: false,
+  skyTop: '#2a6fd6', skyHor: '#cfe6ff',
+  fogColor: '#cfe6ff', fogNear: 180, fogFar: 900,
+  sunColor: 0xfff4e0, sunIntensity: 3.0, hemi: 0.75,
+  fieldColor: '#ffffff', rimColor: '#7fa04d',
+  crownColor: '#ffffff', bushColor: '#ffffff',
+  hillColor: '#79935a', shoreColor: '#b7a674',
+  lakeColor: '#2b6f8f', lakeRough: 0.05,
+  cloudColor: 0xffffff,
+};
+const SEASON_WINTER = {
+  snow: true,
+  skyTop: '#7d9cc4', skyHor: '#e6eef6',
+  fogColor: '#e6eef6', fogNear: 120, fogFar: 700,
+  sunColor: 0xdfe8f2, sunIntensity: 1.6, hemi: 0.55,
+  fieldColor: '#9aa1a8', rimColor: '#dfe6ea',
+  crownColor: '#dfe6ea', bushColor: '#ccd6cc',
+  hillColor: '#c7d3da', shoreColor: '#cfd8de',
+  lakeColor: '#b9c8d6', lakeRough: 0.6,
+  cloudColor: 0xdddddd,
+};
+
+/* ---------------- небо и свет ---------------- */
   const sunDir = V3(0.60, 0.62, 0.30).normalize();
-  const HORIZON = new THREE.Color('#cfe6ff');
   if (scene) {
-    scene.background = HORIZON.clone();
-    scene.fog = new THREE.Fog(0xcfe6ff, 180, 900);
+    scene.background = new THREE.Color(SEASON_SUMMER.skyHor);
+    scene.fog = new THREE.Fog(SEASON_SUMMER.fogColor, SEASON_SUMMER.fogNear, SEASON_SUMMER.fogFar);
   }
   const sky = new THREE.Mesh(
     new THREE.SphereGeometry(1500, 32, 15),
     new THREE.ShaderMaterial({
       side: THREE.BackSide, depthWrite: false, fog: false,
       uniforms: {
-        top: { value: new THREE.Color('#2a6fd6') },
-        hor: { value: HORIZON.clone() },
+        top: { value: new THREE.Color(SEASON_SUMMER.skyTop) },
+        hor: { value: new THREE.Color(SEASON_SUMMER.skyHor) },
         sunDir: { value: sunDir.clone() },
       },
       vertexShader: /* glsl */`
@@ -130,13 +177,13 @@ export function createWorld(scene, renderer) {
   sky.frustumCulled = false;
   W.add(sky);
 
-  const sun = new THREE.DirectionalLight(0xfff4e0, 3.0);
+  const sun = new THREE.DirectionalLight(SEASON_SUMMER.sunColor, SEASON_SUMMER.sunIntensity);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
   Object.assign(sun.shadow.camera, { left: -45, right: 45, top: 45, bottom: -45, near: 40, far: 520 });
   sun.shadow.bias = -0.00025; sun.shadow.normalBias = 0.06;
   W.add(sun); W.add(sun.target);
-  const hemi = new THREE.HemisphereLight(0xbfe0ff, 0x6f8a4a, 0.75);
+  const hemi = new THREE.HemisphereLight(0xbfe0ff, 0x6f8a4a, SEASON_SUMMER.hemi);
   W.add(hemi);
 
   /* ---------------- дороги: петля ~2 км + подъездная ---------------- */
@@ -336,20 +383,25 @@ export function createWorld(scene, renderer) {
   /* ---------------- земля, холмы, поля, озеро ---------------- */
   const grassTex = canvasTex(256, 256, drawGrass);
   grassTex.wrapS = grassTex.wrapT = THREE.RepeatWrapping; grassTex.repeat.set(120, 120); grassTex.anisotropy = aniso;
+  const snowTex = canvasTex(256, 256, drawSnow); // зимний вариант той же земли
+  snowTex.wrapS = snowTex.wrapT = THREE.RepeatWrapping; snowTex.repeat.set(120, 120); snowTex.anisotropy = aniso;
   const ground = mesh(new THREE.PlaneGeometry(1100, 1100), mat('#ffffff', { map: grassTex, roughness: 1 }), 150, 0, 0, W, false);
   ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true;
 
   const fieldRects = [], fieldVis = [];
+  const fieldMats = [], fieldRimMats = []; // для сезонного переключения
   function addField(x, z, w, h, rot) {
     const tex = canvasTex(256, 256, drawWheat);
     tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(w / 7, h / 7); tex.anisotropy = Math.min(4, aniso);
-    const f = mesh(new THREE.PlaneGeometry(w, h), mat('#ffffff', { map: tex, roughness: 1 }), x, 0.018, z, W, false);
+    const f = mesh(new THREE.PlaneGeometry(w, h), mat(SEASON_SUMMER.fieldColor, { map: tex, roughness: 1 }), x, 0.018, z, W, false);
     f.rotation.x = -Math.PI / 2; f.rotation.z = rot;
     fieldRects.push({ x, z, w: Math.max(w, h) * 0.75, h: Math.max(w, h) * 0.75, rot });
     fieldVis.push([x, z, w, h]);
+    fieldMats.push(f.material);
     // травяная кромка чуть выше — мягкий переход
-    const rim = mesh(new THREE.PlaneGeometry(w + 2.4, h + 2.4), mat('#7fa04d', { roughness: 1 }), x, 0.014, z, W, false);
+    const rim = mesh(new THREE.PlaneGeometry(w + 2.4, h + 2.4), mat(SEASON_SUMMER.rimColor, { roughness: 1 }), x, 0.014, z, W, false);
     rim.rotation.x = -Math.PI / 2; rim.rotation.z = rot; rim.castShadow = false;
+    fieldRimMats.push(rim.material);
   }
   addField(-70, -450, 180, 95, 0.1);
   addField(210, -465, 210, 85, -0.08);
@@ -358,19 +410,21 @@ export function createWorld(scene, renderer) {
   addField(-150, 355, 170, 110, -0.06);
   const inField = (x, z) => fieldRects.some(f => Math.abs(x - f.x) < f.w && Math.abs(z - f.z) < f.h);
 
-  // озеро с песчаной кромкой
+  // озеро с песчаной кромкой (материалы вынесены — зимой вода замерзает)
+  const lakeShoreMat = mat(SEASON_SUMMER.shoreColor, { roughness: 1 });
+  const lakeWaterMat = mat(SEASON_SUMMER.lakeColor,
+    { roughness: SEASON_SUMMER.lakeRough, metalness: 0.1, transparent: true, opacity: 0.94 });
   {
-    const shore = mesh(new THREE.CircleGeometry(1, 48), mat('#b7a674', { roughness: 1 }), LAKE.x, 0.015, LAKE.z, W, false);
+    const shore = mesh(new THREE.CircleGeometry(1, 48), lakeShoreMat, LAKE.x, 0.015, LAKE.z, W, false);
     shore.rotation.x = -Math.PI / 2; shore.scale.set(LAKE.rx + 7, LAKE.rz + 7, 1);
-    const water = mesh(new THREE.CircleGeometry(1, 48),
-      mat('#2b6f8f', { roughness: 0.05, metalness: 0.1, transparent: true, opacity: 0.94 }),
-      LAKE.x, 0.03, LAKE.z, W, false);
+    const water = mesh(new THREE.CircleGeometry(1, 48), lakeWaterMat, LAKE.x, 0.03, LAKE.z, W, false);
     water.rotation.x = -Math.PI / 2; water.scale.set(LAKE.rx, LAKE.rz, 1);
     water.receiveShadow = true;
   }
 
   // дальние пологие холмы — не накрывают дороги, поля и озеро:
   // отодвигаем от препятствий, при тесноте сжимаем, в крайнем случае пропускаем
+  const hillMat = mat(SEASON_SUMMER.hillColor, { roughness: 1 }); // зимой белеют
   {
     const hills = [];
     const obs = roadSamples.map(s => [s[0], s[1]]);
@@ -414,7 +468,7 @@ export function createWorld(scene, renderer) {
       gg.translate(hx, -(sy * scale) * 0.22, hz);
       hills.push(gg);
     }
-    const hillMesh = mesh(mergeGeometries(hills), mat('#79935a', { roughness: 1 }), 0, 0, 0, W, false);
+    const hillMesh = mesh(mergeGeometries(hills), hillMat, 0, 0, 0, W, false);
     hillMesh.receiveShadow = false;
   }
 
@@ -617,6 +671,7 @@ export function createWorld(scene, renderer) {
   }
 
   /* ---------------- стога, подсолнухи ---------------- */
+  const hayGroup = group(0, 0, 0, W); // зимой прячется
   {
     const hayMat = mat('#c8a752', { roughness: 0.95 });
     const bales = [
@@ -625,13 +680,14 @@ export function createWorld(scene, renderer) {
       [610, -296, 0.6], [566, -330, 1.3],
     ];
     for (const [x, z, ry] of bales) {
-      const b = cyl(0.55, 0.55, 0.95, 12, hayMat, x, 0.55, z, W);
+      const b = cyl(0.55, 0.55, 0.95, 12, hayMat, x, 0.55, z, hayGroup);
       b.rotation.z = Math.PI / 2; b.rotation.y = ry;
-      cyl(0.2, 0.2, 0.98, 8, mat('#b18f3e', { roughness: 0.95 }), x, 0.55, z, W).rotation.z = Math.PI / 2;
+      cyl(0.2, 0.2, 0.98, 8, mat('#b18f3e', { roughness: 0.95 }), x, 0.55, z, hayGroup).rotation.z = Math.PI / 2;
     }
-    const stack = group(214, 0, -362, W); // штабель из двух
+    const stack = group(214, 0, -362, hayGroup); // штабель из двух
     for (const [yy, zz] of [[0.5, 0], [0.5, 1.05]]) { const b = cyl(0.5, 0.5, 0.9, 12, hayMat, 0, yy, zz, stack); b.rotation.z = Math.PI / 2; }
   }
+  const sunflowerGroup = group(0, 0, 0, W); // зимой прячется
   let sunflowers;
   {
     const heads = [], stems = [];
@@ -660,7 +716,7 @@ export function createWorld(scene, renderer) {
     stemM.instanceMatrix.needsUpdate = headM.instanceMatrix.needsUpdate = coreM.instanceMatrix.needsUpdate = true;
     headM.castShadow = true;
     sunflowers = { stemM, headM, coreM, full: n };
-    W.add(stemM, headM, coreM);
+    sunflowerGroup.add(stemM, headM, coreM);
   }
 
   /* ---------------- заборы вдоль выездной дороги ---------------- */
@@ -730,8 +786,8 @@ export function createWorld(scene, renderer) {
 
   /* ---------------- облака ---------------- */
   const clouds = [];
+  const cloudMat = new THREE.MeshStandardMaterial({ color: SEASON_SUMMER.cloudColor, roughness: 1, metalness: 0, emissive: 0xcdd8e8, emissiveIntensity: 0.5 });
   {
-    const cm = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, metalness: 0, emissive: 0xcdd8e8, emissiveIntensity: 0.5 });
     for (let i = 0; i < 12; i++) {
       const parts = [];
       const n = 5 + (rng() * 4 | 0);
@@ -742,7 +798,7 @@ export function createWorld(scene, renderer) {
         g.translate(R(-14, 14), R(-2, 2.5), R(-7, 7));
         parts.push(g);
       }
-      const cl = mesh(mergeGeometries(parts), cm, 0, 0, 0, W, false);
+      const cl = mesh(mergeGeometries(parts), cloudMat, 0, 0, 0, W, false);
       const a = R(Math.PI * 2), r = R(220, 720);
       cl.position.set(170 + Math.cos(a) * r, R(140, 230), Math.sin(a) * r);
       cl.renderOrder = -1;
@@ -750,7 +806,42 @@ export function createWorld(scene, renderer) {
     }
   }
 
-  /* ---------------- качество и обновление ---------------- */
+  /* ---------------- снегопад (виден только зимой) ---------------- */
+  // Один BufferGeometry с ~1800 точками в кубе 120×40×120 вокруг машины;
+  // позиции двигаются на CPU (дёшево), шейдер не трогаем.
+  const SNOW_N = 1800, SNOW_RADIUS = 60, SNOW_TOP = 40;
+  const snowArr = new Float32Array(SNOW_N * 3);
+  const snowPhase = new Float32Array(SNOW_N);
+  const snowGeo = new THREE.BufferGeometry();
+  for (let i = 0; i < SNOW_N; i++) {
+    const a = rng() * Math.PI * 2, r = (SNOW_RADIUS - 2) * Math.pow(rng(), 1.8);
+    snowArr[i * 3] = Math.cos(a) * r;
+    snowArr[i * 3 + 1] = rng() * SNOW_TOP;
+    snowArr[i * 3 + 2] = Math.sin(a) * r;
+    snowPhase[i] = rng() * Math.PI * 2;
+  }
+  snowGeo.setAttribute('position', new THREE.BufferAttribute(snowArr, 3));
+  const snowMat = new THREE.PointsMaterial({
+    color: 0xffffff, size: 0.1, sizeAttenuation: true, // хлопья 0.05–0.1 м
+    transparent: true, opacity: 1, depthWrite: false,
+  });
+  if (typeof document !== 'undefined') { // круглый хлопья-спрайт; в node-заглушке останется квадрат
+    const c = document.createElement('canvas'); c.width = c.height = 32;
+    const g2 = c.getContext('2d');
+    const grad = g2.createRadialGradient(16, 16, 2, 16, 16, 15);
+    grad.addColorStop(0, 'rgba(255,255,255,1)');
+    grad.addColorStop(0.7, 'rgba(255,255,255,1)');
+    grad.addColorStop(1, 'rgba(255,255,255,0)');
+    g2.fillStyle = grad; g2.fillRect(0, 0, 32, 32);
+    snowMat.map = new THREE.CanvasTexture(c);
+    snowMat.map.colorSpace = THREE.SRGBColorSpace;
+  }
+  const snow = new THREE.Points(snowGeo, snowMat);
+  snow.frustumCulled = false;
+  snow.visible = false;
+  W.add(snow);
+
+  /* ---------------- качество, сезон и обновление ---------------- */
   let lowMode = false;
   function setQuality(q) {
     lowMode = q === 'low';
@@ -776,8 +867,73 @@ export function createWorld(scene, renderer) {
       c.obj.position.x += dt * c.speed;
       if (c.obj.position.x > 1050) c.obj.position.x = -1050;
     }
+    updateSnow(dt, time, carPos);
+  }
+
+  /* ---------------- сезоны ---------------- */
+  let season = 'summer';
+  let snowSeeded = false;
+  // радиальное распределение с уплотнением к центру (у машины/камеры) —
+  // иначе при радиусе 60 м хлопья рядом с игроком почти не встречаются
+  const snowR = () => (SNOW_RADIUS - 2) * Math.pow(Math.random(), 1.8);
+  function respawnFlake(i, px, pz, y) {
+    const a = Math.random() * Math.PI * 2, r = snowR();
+    snowArr[i * 3] = px + Math.cos(a) * r;
+    snowArr[i * 3 + 1] = y;
+    snowArr[i * 3 + 2] = pz + Math.sin(a) * r;
+  }
+  function updateSnow(dt, time, carPos) {
+    if (!snow.visible || !carPos || !dt) return;
+    const px = carPos.x, pz = carPos.z;
+    if (!snowSeeded) { // включение зимы — мгновенно рассеять куб вокруг машины
+      snowSeeded = true;
+      for (let i = 0; i < SNOW_N; i++) respawnFlake(i, px, pz, Math.random() * SNOW_TOP);
+    }
+    for (let i = 0; i < SNOW_N; i++) {
+      const i3 = i * 3, ph = snowPhase[i];
+      const x = snowArr[i3] + Math.sin(time * (0.5 + ph * 0.13) + ph * 11.0) * dt * 0.7;
+      const y = snowArr[i3 + 1] - dt * (1.2 + 0.25 * Math.sin(ph * 5.7)); // падение ~1.2 м/с
+      const z = snowArr[i3 + 2] + Math.cos(time * (0.4 + ph * 0.11) + ph * 7.0) * dt * 0.55;
+      const dx = x - px, dz = z - pz;
+      if (y < 0.02 || dx * dx + dz * dz > SNOW_RADIUS * SNOW_RADIUS) {
+        respawnFlake(i, px, pz, SNOW_TOP - 2 + Math.random() * 2);
+      } else {
+        snowArr[i3] = x; snowArr[i3 + 1] = y; snowArr[i3 + 2] = z;
+      }
+    }
+    snowGeo.attributes.position.needsUpdate = true;
+  }
+  function applySeason(cfg) {
+    sky.material.uniforms.top.value.set(cfg.skyTop);
+    sky.material.uniforms.hor.value.set(cfg.skyHor);
+    if (scene) {
+      if (scene.background) scene.background.set(cfg.skyHor);
+      if (scene.fog) { scene.fog.color.set(cfg.fogColor); scene.fog.near = cfg.fogNear; scene.fog.far = cfg.fogFar; }
+    }
+    sun.color.set(cfg.sunColor); sun.intensity = cfg.sunIntensity;
+    hemi.intensity = cfg.hemi;
+    ground.material.map = cfg.snow ? snowTex : grassTex;
+    for (const m of fieldMats) m.color.set(cfg.fieldColor);
+    for (const m of fieldRimMats) m.color.set(cfg.rimColor);
+    crowns.material.color.set(cfg.crownColor);   // белёсые кроны
+    bushes.material.color.set(cfg.bushColor);    // кусты с лёгкой зеленцой
+    hillMat.color.set(cfg.hillColor);            // дальние холмы под снегом
+    lakeShoreMat.color.set(cfg.shoreColor);
+    lakeWaterMat.color.set(cfg.lakeColor);       // озеро замёрзло
+    lakeWaterMat.roughness = cfg.lakeRough;
+    cloudMat.color.set(cfg.cloudColor);          // облака серее
+    sunflowerGroup.visible = !cfg.snow;          // подсолнухи и стога спрятаны
+    hayGroup.visible = !cfg.snow;
+    snow.visible = cfg.snow;                     // снегопад
+    if (cfg.snow) snowSeeded = false;            // пересеять вокруг текущей позиции
+  }
+  function setSeason(s) {
+    const winter = s === 'winter';
+    if ((season === 'winter') === winter) return;
+    season = winter ? 'winter' : 'summer';
+    applySeason(winter ? SEASON_WINTER : SEASON_SUMMER);
   }
 
   setQuality('high');
-  return { group: W, sun, hemi, api: { update, setQuality } };
+  return { group: W, sun, hemi, api: { update, setQuality, setSeason } };
 }

@@ -208,3 +208,54 @@ export function makePallet() {
   for (const x of [-0.42, 0, 0.42]) for (const z of [-0.38, 0.38]) box(0.12, 0.08, 0.12, wood, x, 0.04, z, g);
   return g;
 }
+
+/** Картонная коробка с запчастью (фильтр внутри). click «взять» — крышка откидывается, фильтр показывается. */
+export function makeCarton(label = 'ЗАПЧАСТЬ', partColor = '#e8e8e8', partShape = 'pane') {
+  const g = new THREE.Group();
+  const carton = mat('#b98a54', { roughness: 0.9 });
+  const W = 0.34, H = 0.16, D = 0.26;
+  rbox(W, H, D, 0.008, carton, 0, H / 2, 0, g);
+  // скотч сверху
+  box(0.07, 0.004, D + 0.004, mat('#c9c2ae', { roughness: 0.7 }), 0, H + 0.001, 0, g, false);
+  // крышка на задней кромке
+  const lid = box(W + 0.01, 0.006, D + 0.01, carton, 0, 0, 0, g, true);
+  lid.geometry = lid.geometry.clone();
+  lid.geometry.translate(0, 0, -(D + 0.01) / 2);
+  lid.position.set(0, H + 0.003, D / 2);
+  // этикетка на фронт-грани
+  const tex = canvasTex(256, 128, (g2, w, h) => {
+    g2.fillStyle = '#d7cdb8'; g2.fillRect(0, 0, w, h);
+    g2.fillStyle = '#233'; g2.fillRect(10, 10, w - 20, 44);
+    g2.fillStyle = '#e8e4d8'; g2.font = 'bold 30px Arial'; g2.textAlign = 'center';
+    g2.fillText('BMW OE', w / 2, 42);
+    g2.fillStyle = '#233'; g2.font = 'bold 26px Arial';
+    g2.fillText(label, w / 2, 92);
+    g2.font = '18px Arial'; g2.fillText('original part', w / 2, 116);
+  });
+  mesh(new THREE.PlaneGeometry(W * 0.9, H * 0.8), mat('#ffffff', { map: tex, roughness: 0.8 }), 0, H * 0.5, D / 2 + 0.004, g, false);
+  // запчасть внутри (показывается после открытия)
+  const part = partShape === 'cyl'
+    ? cyl(0.045, 0.045, 0.11, 14, mat(partColor, { roughness: 0.5 }), 0, H + 0.055, 0, g)
+    : box(0.24, 0.035, 0.17, mat(partColor, { roughness: 0.55 }), 0, H + 0.03, 0, g);
+  part.visible = false;
+  g.userData = { lid, part, open: false };
+  return g;
+}
+
+/** Фильтрующий элемент воздушного фильтра (оранжевый старый / синий новый). */
+export function makeAirFilter(color = '#c96a1e') {
+  const g = new THREE.Group();
+  box(0.23, 0.032, 0.16, mat(color, { roughness: 0.7 }), 0, 0, 0, g);
+  box(0.235, 0.008, 0.165, mat('#2a2d31', { roughness: 0.6 }), 0, -0.02, 0, g);
+  box(0.235, 0.008, 0.165, mat('#2a2d31', { roughness: 0.6 }), 0, 0.02, 0, g);
+  return g;
+}
+
+/** Топливный фильтр — металлический цилиндр со штуцерами. */
+export function makeFuelFilter(color = '#9aa0a6') {
+  const g = new THREE.Group();
+  cyl(0.042, 0.042, 0.11, 14, mat(color, { roughness: 0.45, metalness: 0.55 }), 0, 0, 0, g);
+  cyl(0.016, 0.016, 0.05, 8, mat('#3a3f45', { roughness: 0.5, metalness: 0.6 }), 0, 0.075, 0, g);
+  cyl(0.016, 0.016, 0.05, 8, mat('#3a3f45', { roughness: 0.5, metalness: 0.6 }), 0, -0.075, 0, g);
+  return g;
+}

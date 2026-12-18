@@ -40,6 +40,7 @@ function approach(cur, target, maxStep) {
 
 export function createDriving(ctx) {
   const { scene, camera, car, garage, audio, onEvent } = ctx;
+  const seasonFn = ctx.seasonFn || (() => 'summer');   // 'summer' | 'winter' — для замерзания масла
 
   // ---- состояние (оно же наружу как state) ----
   const S = {
@@ -52,7 +53,7 @@ export function createDriving(ctx) {
     vF: 0, vR: 0,                 // скорость в системе машины: вперёд/вбок, м/с
     steer: 0, rpm: 0, gear: 1, reverse: false, shiftT: 0,
     throttle: 0, brakeIn: 0, load: 0, acc: 0,
-    handbrake: false, lights: false,
+    handbrake: false, lights: false, sport: false, freezeMsg: '',
     camMode: 0,          // 0 салон, 1 капот, 2 сзади
     pitch: 0, roll: 0, accSm: 0,
     camPos: new THREE.Vector3(), camSnap: true,
@@ -73,6 +74,10 @@ export function createDriving(ctx) {
     S.keys[e.code] = true;
     switch (e.code) {
       case 'KeyC': S.camMode = (S.camMode + 1) % 3; S.camSnap = true; audio.click(); break;
+      case 'KeyN': // спорт-режим АКПП: позже переключается, живее реагирует
+        if (S.spec && S.spec._auto) { S.sport = !S.sport; audio.blip(S.sport ? 720 : 420, 0.1); }
+        else audio.blip(180, 0.1, 'square', 0.08);   // у механики спорт — правая нога
+        break;
       case 'KeyE': tryStart(); break;
       case 'KeyG': tryPark(); break;
       case 'KeyR': resetCar(); break;
@@ -84,13 +89,21 @@ export function createDriving(ctx) {
   // потеря фокуса — сбрасываем зажатые клавиши, иначе машина «уедет сама»
   function onBlur() { S.keys = Object.create(null); }
 
-  // ---- E: стартер → двигатель, ворота, событие ----
+  // ---- E: стартер → двигатель, ворота, событие. Зимой 5W/10W не прокачивается — нужен 0W.
   function tryStart() {
     if (S.phase !== 'inside' || S.engineOn) return;
     S.phase = 'starting';
     audio.starter(() => {
       if (!S.active || S.phase !== 'starting') return;
+      if (seasonFn() === 'winter' && S.spec && S.spec._oilCold === false) {
+        // масло загустело: стартер крутит, но вспышек нет — остаёмся в салоне, E можно повторить
+        S.phase = 'inside'; S.engineOn = false;
+        S.freezeMsg = '❄ Двигатель не завёлся: масло ' + (S.spec.oilLabel || '5W') + ' замёрзло. Залей 0W-масло или дождись лета';
+        audio.clunk();
+        return;
+      }
       S.engineOn = true; S.phase = 'drive';
+      S.freezeMsg = '';
       audio.engine.start(S.spec);
       audio.ding();
       if (garage && garage.api) garage.api.setDoor(1); // ворота открываются
@@ -111,7 +124,7 @@ export function createDriving(ctx) {
   function resetCar() {
     if (!S.active) return;
     S.x = 6; S.z = 0; S.heading = Math.PI;
-    S.vF = 0; S.vR = 0; S.steer = 0; S.gear = 1; S.reverse = false;
+    S.vF = 0; S.vR = 0; S.steer = 0; S.gear = 1; S.reverse = false; S.shiftT = 0;
     S.camSnap = true;
     audio.thunk();
   }
@@ -141,12 +154,12 @@ export function createDriving(ctx) {
     const brakePedal = (throttle && S.vF < -0.35) || (braking && S.vF > 0.35) ? 1 : 0;
     S.load = Math.max(fwdThrottle, revThrottle);
 
-    // -- коробка: вверх у отсечки (автомат раньше), вниз по оборотам; на время переключения момент режется
+    // -- коробка: механика режет момент на переключении; автомат — плавно; S-режим позже и резче
     const gears = spec.gears;
     const auto = !!spec._auto;
-    const upAt = spec.redline * (auto ? 0.92 : 0.97);
-    const downAt = auto ? RPM_DOWN + 400 : RPM_DOWN;
-    const shiftDur = auto ? 0.4 : 0.22;
+    const upAt = spec.redline * (auto ? (S.sport ? 1.0 : 0.92) : 0.97);
+    const downAt = auto ? (RPM_DOWN + (S.sport ? 1400 : 400)) : RPM_DOWN;
+    const shiftDur = auto ? (S.sport ? 0.3 : 0.4) : 0.22;
     const aRatio = Math.abs(S.reverse ? gears[0] * 0.9 : gears[clamp(S.gear, 1, gears.length) - 1] * spec.finalDrive);
     const wheelRpm = spd / WHEEL_R * aRatio * 60 / (2 * Math.PI);
     if (!S.reverse) {
@@ -167,6 +180,7 @@ export function createDriving(ctx) {
     if (S.load) {
       F = (revThrottle ? -1 : 1) * T * aRatio * 0.85 / WHEEL_R;
       if (auto) F *= lerp(1.9, 1, smoothstep(spd / 2.6));            // гидротрансформатор: тягa с низов
+      if (auto && S.sport) F *= 1.06;                                // спорт-режим отвечает резче
       F *= S.shiftT > 0 ? (auto ? smoothstep(1 - S.shiftT / shiftDur) : 0) : 1;  // переключение
       const tract = spec.massKg * TRACTION * (spec._tireGrip ?? 1);  // сцепление зависит от шин
       F = clamp(F, -tract, tract);
@@ -318,7 +332,7 @@ export function createDriving(ctx) {
   let hud = null, hudHint = '';
   const HINT_IN = '<b>E</b> — завести двигатель';
   const HINT_PARK = '<b>G</b> — заглушить и выйти &nbsp;·&nbsp; W/S — газ и тормоз · A/D — руль · Space — ручник';
-  const HINT_DRIVE = 'W/S — газ и тормоз · A/D — руль · Space — ручник · C — камера · L — фары · H — сигнал · R — если застрял';
+  const HINT_DRIVE = 'W/S — газ и тормоз · A/D — руль · Space — ручник · C — камера · N — спорт (АКПП) · L — фары · H — сигнал · R — если застрял';
   function buildHUD() {
     const style = document.createElement('style');
     style.id = 'drive-hud-style';
@@ -377,11 +391,11 @@ export function createDriving(ctx) {
   function updateHUD() {
     if (!hud || !S.spec) return;
     hud.speed.textContent = Math.round(spdCache * 3.6);
-    hud.gear.textContent = S.reverse ? 'R' : (spdCache < 0.3 ? 'N' : String(S.gear));
+    hud.gear.textContent = (S.reverse ? 'R' : (spdCache < 0.3 && !S.engineOn ? 'N' : String(S.gear))) + (S.sport && S.spec && S.spec._auto && S.engineOn ? ' S' : '');
     hud.rpm.style.width = clamp(S.rpm / (S.spec.redline * 1.08) * 100, 0, 100) + '%';
     hud.rpm.style.background = S.rpm > S.spec.redline * 0.93 ? '#ff5040' : '#ff9d2e';
     if (S.phase === 'starting') setHint('Стартер...');
-    else if (!S.engineOn) setHint(HINT_IN);
+    else if (!S.engineOn) setHint(S.freezeMsg || HINT_IN);
     else if (insideBox() && spdCache < 0.5) setHint(HINT_PARK);
     else setHint(HINT_DRIVE);
   }
@@ -442,7 +456,7 @@ export function createDriving(ctx) {
     const g = S.rig.group;
     S.x = g.position.x; S.z = g.position.z; S.heading = g.rotation.y;
     S.vF = 0; S.vR = 0; S.steer = 0; S.rpm = 0; S.gear = 1; S.reverse = false; S.shiftT = 0;
-    S.engineOn = false; S.parked = false;
+    S.engineOn = false; S.parked = false; S.sport = false; S.freezeMsg = '';
     S.camMode = 0; S.camSnap = true; S.pitch = 0; S.roll = 0;
     S.keys = Object.create(null);
     window.addEventListener('keydown', onKeyDown);

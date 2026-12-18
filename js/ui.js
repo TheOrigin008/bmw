@@ -83,8 +83,11 @@ const HTML = `
   <div class="panel" id="toolbar"><span id="clock" style="display:none">00:00</span>
     <button id="btnOil" class="tb" style="display:none">🛢 Масло</button>
     <button id="btnCool" class="tb" style="display:none">🧪 Антифриз</button>
+    <button id="btnGear" class="tb" style="display:none">⚙ КПП</button>
+    <button id="btnFilters" class="tb" style="display:none">🌀 Фильтры</button>
     <button id="btnSwap" class="tb" style="display:none">🛒 Магазин</button>
     <button id="btnDrive" class="tb" style="display:none">🚗 За руль</button>
+    <button id="btnSeason" class="tb">☀ Лето</button>
     <button id="btnMute" class="tb">🔊</button></div>
   <div class="panel" id="gauge"><small id="gaugeLabel">Свежее масло</small><b id="gaugeVal"></b><div class="bar"><div class="fill" id="gaugeFill"></div></div></div>
   <div class="panel" id="toast"></div>
@@ -99,6 +102,8 @@ const HTML = `
   <button class="big" id="winDrive">🚗 За руль!</button><button class="big ghost" id="winStay">Остаться в гараже</button></div></div>
 <div class="overlay" id="swap" style="display:none"><div class="card wide"><h2>Гаражный магазин</h2><div class="tabs" id="swapTabs"></div><p id="swapNote"></p><div id="swapList"></div>
   <button class="big ghost sm" id="swapClose">Закрыть</button></div></div>
+<div class="overlay" id="pick" style="display:none"><div class="card" style="max-width:460px;width:min(460px,94vw);text-align:left"><h2 id="pickTitle"></h2><div id="pickList" style="max-height:46vh;overflow:auto;display:flex;flex-direction:column;gap:8px;margin:10px 0"></div>
+  <button class="big ghost sm" id="pickCancel">Позже</button></div></div>
 <div id="fade"></div>`;
 
 /** Создаёт весь DOM и стили игры (страница — только <canvas id="c">). */
@@ -115,6 +120,8 @@ export function createUI() {
     swap: $('swap'), swapList: $('swapList'), swapClose: $('swapClose'), swapNote: $('swapNote'), swapTabs: $('swapTabs'),
     engineBadge: $('engineBadge'), stepsWrap: $('stepsWrap'), steps: $('steps'),
     clock: $('clock'), btnSwap: $('btnSwap'), btnDrive: $('btnDrive'), btnMute: $('btnMute'), btnOil: $('btnOil'), btnCool: $('btnCool'),
+    btnGear: $('btnGear'), btnFilters: $('btnFilters'), btnSeason: $('btnSeason'),
+    pick: $('pick'), pickTitle: $('pickTitle'), pickList: $('pickList'), pickCancel: $('pickCancel'),
     hint: $('hint'), toast: $('toast'), gauge: $('gauge'), gaugeLabel: $('gaugeLabel'), gaugeVal: $('gaugeVal'), gaugeFill: $('gaugeFill'),
     fade: $('fade'), crosshair: $('crosshair'),
   };
@@ -214,18 +221,39 @@ export function createUI() {
     onSwap(fn) { el.btnSwap.onclick = fn; },
     onOil(fn) { el.btnOil.onclick = fn; },
     onCool(fn) { el.btnCool.onclick = fn; },
+    onGear(fn) { el.btnGear.onclick = fn; },
+    onFilters(fn) { el.btnFilters.onclick = fn; },
+    onSeason(fn) { el.btnSeason.onclick = fn; },
+    setSeason(s) { el.btnSeason.textContent = s === 'winter' ? '❄ Зима' : '☀ Лето'; },
     onDrive(fn) { el.btnDrive.onclick = fn; },
     onMute(fn) { el.btnMute.onclick = fn; },
     setMuted(m) { el.btnMute.textContent = m ? '🔇' : '🔊'; },
     setGarageTools(show) {
-      for (const b of [el.btnSwap, el.btnOil, el.btnCool, el.btnDrive]) b.style.display = show ? 'inline-block' : 'none';
+      for (const b of [el.btnSwap, el.btnOil, el.btnCool, el.btnGear, el.btnFilters, el.btnDrive]) b.style.display = show ? 'inline-block' : 'none';
     },
     /** подсветить кнопки работ, пока механизм занят */
     setJobsEnabled(on, reason) {
-      for (const b of [el.btnOil, el.btnCool]) {
+      for (const b of [el.btnOil, el.btnCool, el.btnGear, el.btnFilters]) {
         b.classList.toggle('disabled', !on);
         b.title = on ? '' : reason;
       }
+    },
+    /* ---- быстрый выбор жидкости перед нарядом (масло / антифриз / масло КПП) ---- */
+    pickFluid(title, items, selectedId, cb) {
+      el.pickTitle.textContent = title;
+      el.pickList.innerHTML = '';
+      for (const it of items) {
+        const row = document.createElement('div');
+        row.className = 'eng' + (it.id === selectedId ? ' current' : '');
+        row.innerHTML = `
+          <div class="eng-h"><b>${it.name}</b><span class="tag">${it.price} ₽/л${it.cold ? ' · 0W — для зимы' : ''}</span></div>
+          <div class="eng-d">${it.desc || ''}</div>`;
+        row.style.cursor = 'pointer';
+        row.onclick = () => { el.pick.style.display = 'none'; cb(it); };
+        el.pickList.appendChild(row);
+      }
+      el.pickCancel.onclick = () => { el.pick.style.display = 'none'; cb(null); };
+      el.pick.style.display = 'flex';
     },
     setDriveReady(ready, reason) {
       el.btnDrive.classList.toggle('disabled', !ready);

@@ -6,7 +6,7 @@ import { createWorld } from './world.js';
 import { createGarage } from './garage.js';
 import { createE36, CAR } from './car.js';
 import { ENGINES, buildEngine } from './engines.js';
-import { GEARBOXES, TIRES, OILS, COOLANTS, effectiveSpec, byId } from './shop.js';
+import { GEARBOXES, TIRES, OILS, COOLANTS, BOX_FLUIDS, effectiveSpec, byId } from './shop.js';
 import { AudioSys } from './audio.js';
 import { createDriving } from './driving.js';
 import { mountHUD, createUI } from './ui.js';
@@ -14,8 +14,7 @@ import { createService } from './service.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const SAVE_KEY = 'myBavarianSummer.v1';
-const PAY = 60000;                                   // оплата за ТО масла
-const COOL_PAY = 15000;                              // надбавка за замену антифриза
+const PAY = { oil: 60000, cool: 15000, gear: 20000, filters: 12000 };  // оплата за наряды
 const fmt = (t) => `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
 const ease = (k) => (k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2);
 
@@ -68,13 +67,14 @@ const getRig = (id) => { if (!rigs.has(id)) rigs.set(id, buildRig(id)); return r
 
 /* ---------- сохранение ---------- */
 const G = { mode: 'menu', engineId: 'm52b28', owned: new Set(['m52b28']), wallet: 300000, best: null,
-  boxId: null, tireId: 'dunlop', oilId: 'castrol', coolantId: 'g12', ownedBoxes: new Set(), ownedTires: new Set(['dunlop']) };
+  boxId: null, tireId: 'dunlop', oilId: 'castrol', coolantId: 'g12', gbFluidId: null,
+  ownedBoxes: new Set(), ownedTires: new Set(['dunlop']), season: 'summer' };
 function save() {
   try {
     localStorage.setItem(SAVE_KEY, JSON.stringify({
       engineId: G.engineId, owned: [...G.owned], wallet: G.wallet, best: G.best,
-      boxId: G.boxId, tireId: G.tireId, oilId: G.oilId, coolantId: G.coolantId,
-      ownedBoxes: [...G.ownedBoxes], ownedTires: [...G.ownedTires],
+      boxId: G.boxId, tireId: G.tireId, oilId: G.oilId, coolantId: G.coolantId, gbFluidId: G.gbFluidId,
+      ownedBoxes: [...G.ownedBoxes], ownedTires: [...G.ownedTires], season: G.season,
     }));
   } catch (e) { /* приватный режим */ }
 }
@@ -90,8 +90,10 @@ function save() {
     if (TIRES.some((t) => t.id === d.tireId)) G.tireId = d.tireId;
     if (OILS.some((o) => o.id === d.oilId)) G.oilId = d.oilId;
     if (COOLANTS.some((c) => c.id === d.coolantId)) G.coolantId = d.coolantId;
+    if (BOX_FLUIDS.some((f) => f.id === d.gbFluidId)) G.gbFluidId = d.gbFluidId;
     G.ownedBoxes = new Set(Array.isArray(d.ownedBoxes) ? d.ownedBoxes.filter((b) => GEARBOXES.some((x) => x.id === b)) : []);
     G.ownedTires = new Set(Array.isArray(d.ownedTires) && d.ownedTires.length ? d.ownedTires.filter((t) => TIRES.some((x) => x.id === t)) : ['dunlop']);
+    if (d.season === 'winter' || d.season === 'summer') G.season = d.season;
   } catch (e) { /* битое сохранение — начинаем с нуля */ }
 })();
 /** эффективная машина: мотор + коробка + масло (+3% за гоночное) + шины (сцепление) */
@@ -119,11 +121,19 @@ const until = (cond) => new Promise((res) => { const t = setInterval(() => { if 
 /* ---------- сценарий ТО ---------- */
 const service = createService({
   scene, car, garage, ui, audio, camera,
-  shop: () => ({ oil: byId(OILS, G.oilId, 1), coolant: byId(COOLANTS, G.coolantId, 2) }),
+  shop: () => {
+    const box = G.boxId ? byId(GEARBOXES, G.boxId) : null;
+    const type = box ? box.type : 'manual';                        // стоковая КПП — механика
+    const pool = BOX_FLUIDS.filter((f) => f.type === type);
+    return {
+      oil: byId(OILS, G.oilId, 1),
+      coolant: byId(COOLANTS, G.coolantId, 2),
+      boxFluid: pool.find((f) => f.id === G.gbFluidId) || pool[0],
+    };
+  },
   onCamera: (pos, tgt) => flyCamera(pos, tgt, 1.25),
   onDone: ({ time, stars, engine, fluids, jobKind }) => {
-    const base = jobKind === 'cool' ? COOL_PAY : PAY;          // антифриз дешевле масла
-    const net = base - fluids;                                 // − купленные жидкости
+    const net = PAY[jobKind] - fluids;                             // работа − купленные жидкости/запчасти
     G.wallet = Math.max(0, G.wallet + net);
     if (!G.best || time < G.best) G.best = time;
     save();
@@ -138,6 +148,7 @@ service.setEngine(rig);
 /* ---------- езда ---------- */
 const driving = createDriving({
   scene, camera, renderer, car, garage, audio,
+  seasonFn: () => G.season,
   onEvent: (type) => {
     if (type === 'engine-on') car.api.setLights(true);
     if (type === 'engine-off') car.api.setLights(false);
@@ -177,15 +188,29 @@ async function parked() {
 }
 
 /* ---------- магазин ---------- */
-/* ---------- наряды: масло или антифриз по отдельности ---------- */
+/* ---------- наряды: перед стартом выбираем, ЧЕМ заправляем ---------- */
 function startJob(kind) {
-  if (G.mode === 'drive') return;
+  if (G.mode === 'drive' || G.mode === 'swap') return;
   if (service.active && !service.done) { ui.toast('Сначала закончи текущую работу'); return; }
   audio.unlock();
   ui.hideWin();
-  ui.setGarageTools(false);
-  G.mode = 'garage';
-  service.start(0, kind);
+  if (kind === 'filters') {                     // фильтры — без выбора жидкостей
+    ui.setGarageTools(false);
+    service.start(0, kind);
+    return;
+  }
+  const list = kind === 'oil' ? OILS : kind === 'cool' ? COOLANTS : BOX_FLUIDS;
+  const cur = kind === 'oil' ? G.oilId : kind === 'cool' ? G.coolantId : G.gbFluidId;
+  const title = kind === 'oil' ? 'Какое масло льём?' : kind === 'cool' ? 'Какой антифриз льём?' : 'Масло для твоей КПП';
+  ui.pickFluid(title, list, cur, (it) => {
+    if (!it) { ui.setGarageTools(true); return; }
+    if (kind === 'oil') G.oilId = it.id;
+    else if (kind === 'cool') G.coolantId = it.id;
+    else G.gbFluidId = it.id;
+    save();
+    ui.setGarageTools(false);
+    service.start(0, kind);
+  });
 }
 function openStore() {
   if (G.mode === 'drive' || G.mode === 'swap') return;
@@ -218,13 +243,17 @@ function openStore() {
         price: t.price, owned: G.ownedTires.has(t.id), selected: G.tireId === t.id })) },
       { id: 'fluid', name: 'Масло и антифриз', selectable: true, items: [
         ...OILS.map((o) => ({
-          id: o.id, name: o.name, tag: `масло · ${o.price} ₽/л`, desc: o.desc,
+          id: o.id, name: o.name, tag: `масло · ${o.price} ₽/л${o.cold ? ' · 0W — зима' : ''}`, desc: o.desc,
           stats: [['за литр', o.price + ' ₽'], ['на ТО ~', '~' + Math.round(o.price * 6.5) + ' ₽'], ...(o.tune ? [['момент', '+' + Math.round(o.tune * 100) + '%']] : [])],
           price: 0, owned: true, selected: G.oilId === o.id })),
         ...COOLANTS.map((c) => ({
           id: c.id, name: c.name, tag: `антифриз · ${c.price} ₽/л`, desc: c.desc,
           stats: [['за литр', c.price + ' ₽'], ['на ТО ~', '~' + Math.round(c.price * 6.5) + ' ₽']],
           price: 0, owned: true, selected: G.coolantId === c.id })),
+        ...BOX_FLUIDS.map((f) => ({
+          id: f.id, name: f.name, tag: `масло КПП · ${f.type === 'auto' ? 'автомат' : 'механика'} · ${f.price} ₽/л`, desc: f.desc,
+          stats: [['за литр', f.price + ' ₽'], ['объём', f.liters + ' л'], ['тип', f.type === 'auto' ? 'АКПП' : 'МКПП']],
+          price: 0, owned: true, selected: G.gbFluidId === f.id })),
       ] },
     ],
     onPick: pickItem,
@@ -272,6 +301,12 @@ async function pickEngine(e) {
   service.swap(newRig, (r, liftY) => {
     car.bay.mount.add(r.group);
     r.group.position.set(0, liftY, 0); r.group.rotation.set(0, 0, 0); r.group.visible = true;
+  }, () => {
+    // после свапа — выбор масла для нового мотора
+    ui.pickFluid('Мотор стоит. Какое масло льём?', OILS, G.oilId, (it) => {
+      if (it) { G.oilId = it.id; save(); }
+      service.start(1, 'oil');
+    });
   });
   G.mode = 'garage';
 }
@@ -282,14 +317,26 @@ ui.onStart(() => {
   audio.unlock(); ui.hideStart(); ui.setGarageTools(true); ui.setEngine(spec());
   ui.setDriveReady(!driveBlock(), driveBlock() || 'нет масла — сделай ТО');
   ui.setJobsEnabled(true);
+  ui.setSeason(G.season);
+  world.api.setSeason && world.api.setSeason(G.season);
   G.mode = 'garage'; controls.autoRotate = false;
   flyCamera(VIEW.home.pos, VIEW.home.tgt, 1.4);
-  ui.hint('Выбери работу: <b>🛢 Масло</b> или <b>🧪 Антифриз</b> — запчасти и жидкости в <b>🛒 Магазине</b>');
+  ui.hint('Выбери работу: <b>🛢 Масло</b>, <b>🧪 Антифриз</b>, <b>⚙ КПП</b> или <b>🌀 Фильтры</b> — запчасти в <b>🛒 Магазине</b>');
 });
 ui.onMute(() => { audio.unlock(); audio.muted = !audio.muted; ui.setMuted(audio.muted); });
+ui.onSeason(() => {
+  audio.unlock();
+  G.season = G.season === 'winter' ? 'summer' : 'winter';
+  ui.setSeason(G.season);
+  world.api.setSeason && world.api.setSeason(G.season);
+  save();
+  ui.toast(G.season === 'winter' ? '❄ Зима! На 5W/10W мотор может не завестись — лей 0W' : '☀ Лето. Любое масло по вкусу');
+});
 ui.onSwap(openStore);
 ui.onOil(() => startJob('oil'));
 ui.onCool(() => startJob('cool'));
+ui.onGear(() => startJob('gear'));
+ui.onFilters(() => startJob('filters'));
 ui.onCloseSwap(() => ui.closeSwap());
 ui.onDrive(enterDriving);
 ui.onWinDrive(enterDriving);
@@ -309,7 +356,7 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
   down = { x: e.clientX, y: e.clientY };
   const p = pickAt(e);
   const id = service.stepId;
-  if (p && ((p.action === 'canister' && id === 'pour') || (p.action === 'coolant' && id === 'cool_pour'))) pressing = service.press();   // заливка: держим ЛКМ
+  if (p && ((p.action === 'canister' && id === 'pour') || (p.action === 'coolant' && id === 'cool_pour') || (p.action === 'gbFluid' && id === 'gb_pour'))) pressing = service.press();   // заливка: держим ЛКМ
 });
 addEventListener('pointerup', (e) => {
   if (pressing) { pressing = false; service.release(); down = null; return; }
@@ -332,12 +379,12 @@ window.__game = {
   rig: () => rig, ENGINES,
   /** сам «кликает» правильные цели — для сквозной проверки */
   auto(interval = 450) {
-    const map = { hood_open: 'hood', hood_close: 'hood', cap_off: 'oilCap', cap_on: 'oilCap', pan: 'pan', pan2: 'pan', pan_away: 'pan', lift: 'liftUp', lower: 'liftDown', drain: 'drainPlug', bolt_on: 'drainPlug', filter_off: 'oilFilter', filter_on: 'newFilter', take_can: 'canister', stick: 'dipstick', rad_cap_off: 'radCap', rad_cap_on: 'radCap', cool_drain: 'radDrain', cool_close: 'radDrain', cool_take: 'coolant', cool_pour: 'coolant' };
+    const map = { hood_open: 'hood', hood_close: 'hood', cap_off: 'oilCap', cap_on: 'oilCap', pan: 'pan', pan2: 'pan', gb_pan: 'pan', pan_away: 'pan', fb_pan: 'pan', lift: 'liftUp', lower: 'liftDown', drain: 'drainPlug', bolt_on: 'drainPlug', filter_off: 'oilFilter', filter_on: 'newFilter', take_can: 'canister', stick: 'dipstick', rad_cap_off: 'radCap', rad_cap_on: 'radCap', cool_drain: 'radDrain', cool_close: 'radDrain', cool_take: 'coolant', cool_pour: 'coolant', gb_drain: 'gbPlug', gb_close: 'gbPlug', gb_take: 'gbFluid', gb_pour: 'gbFluid', take_air: 'cartonAir', take_fuel: 'cartonFuel', air_lid: 'airLid', air_old: 'airOld', fuel_old: 'fuelOld' };
     return setInterval(() => {
       const id = service.stepId;
       if (!service.active || service.busy) return;
-      if (id === 'wait' || id === 'cool_wait' || id === 'lift' || id === 'lower') return;
-      if (id === 'pour' || id === 'cool_pour') { service.press(); return; }
+      if (id === 'wait' || id === 'cool_wait' || id === 'gb_wait' || id === 'lift' || id === 'lower') return;
+      if (id === 'pour' || id === 'cool_pour' || id === 'gb_pour') { service.press(); return; }
       service.click({ action: map[id] });
     }, interval);
   },
@@ -377,7 +424,7 @@ function loop() {
     controls.target.lerpVectors(camTween.ft, camTween.tt, k);
     if (k >= 1) camTween = null;
   }
-  const pourStep = (service.stepId === 'pour' || service.stepId === 'cool_pour') && !service.busy;
+  const pourStep = (service.stepId === 'pour' || service.stepId === 'cool_pour' || service.stepId === 'gb_pour') && !service.busy;
   controls.enabled = G.mode !== 'drive' && !pourStep;
   if (G.mode !== 'drive') {
     controls.update();
