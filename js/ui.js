@@ -78,6 +78,7 @@ const HTML = `
   <div class="panel" id="engineBadge"></div>
   <div class="panel" id="stepsWrap" style="display:none"><div class="cap">Чек-лист ТО</div><ol id="steps"></ol></div>
   <div class="panel" id="toolbar"><span id="clock" style="display:none">00:00</span>
+    <button id="btnDoors" class="tb" style="display:none" aria-pressed="false">Открыть двери</button>
     <button id="btnSwap" class="tb" style="display:none">🔧 Свап двигателя</button>
     <button id="btnDrive" class="tb" style="display:none">🚗 За руль</button>
     <button id="btnMute" class="tb">🔊</button></div>
@@ -87,8 +88,8 @@ const HTML = `
   <div id="crosshair"></div>
 </div>
 <div class="overlay" id="start"><div class="card"><div class="bav"></div><h1>МОЁ БАВАРСКОЕ ЛЕТО</h1>
-  <p>Твой гараж, твоя <b>E36</b> и целое лето впереди. Поменяй масло по регламенту, свапни мотор посерьёзнее — и выезжай из ворот: за ними баварские поля и пустая дорога.</p>
-  <div class="keys">🖱 ЛКМ — вращать камеру, колесо — зум · клик по оранжевому маркеру — действие<br>🛢 На шаге заливки — <b>зажми и держи</b> ЛКМ на канистре<br>🚗 За рулём: WASD — езда, Space — ручник, C — камера</div>
+  <p>Твой гараж, твоя <b>E36</b> и целое лето впереди. Поменяй масло по регламенту, свапни мотор посерьёзнее — и выезжай из ворот: за ними деревня с главной улицей, лесом, прудом и холмами.</p>
+  <div class="keys">🖱 ЛКМ — вращать камеру, колесо — зум · клик по оранжевому маркеру — действие<br>🛢 На шаге заливки — <b>зажми и держи</b> ЛКМ на канистре<br>🚗 За рулём: W/S — газ и тормоз, A/D — руль, Shift/Ctrl — передачи, Space — ручник, E — стартер, C — камера, R — на дорогу, M — карта<br>🎵 Наведи курсор на магнитолу и кликни — вставишь диск</div>
   <p id="startNote"></p><button class="big" id="startBtn">Открыть гараж</button></div></div>
 <div class="overlay" id="win" style="display:none"><div class="card"><h2>✅ Работа сдана!</h2><div class="stars" id="winStars"></div><p id="winText"></p>
   <button class="big" id="winDrive">🚗 За руль!</button><button class="big ghost" id="winStay">Остаться в гараже</button></div></div>
@@ -109,7 +110,7 @@ export function createUI() {
     win: $('win'), winStars: $('winStars'), winText: $('winText'), winDrive: $('winDrive'), winStay: $('winStay'),
     swap: $('swap'), swapList: $('swapList'), swapClose: $('swapClose'), swapNote: $('swapNote'),
     engineBadge: $('engineBadge'), stepsWrap: $('stepsWrap'), steps: $('steps'),
-    clock: $('clock'), btnSwap: $('btnSwap'), btnDrive: $('btnDrive'), btnMute: $('btnMute'),
+    clock: $('clock'), btnDoors: $('btnDoors'), btnSwap: $('btnSwap'), btnDrive: $('btnDrive'), btnMute: $('btnMute'),
     hint: $('hint'), toast: $('toast'), gauge: $('gauge'), gaugeLabel: $('gaugeLabel'), gaugeVal: $('gaugeVal'), gaugeFill: $('gaugeFill'),
     fade: $('fade'), crosshair: $('crosshair'),
   };
@@ -194,11 +195,16 @@ export function createUI() {
     onCloseSwap(fn) { el.swapClose.onclick = fn; },
     get swapOpen() { return el.swap.style.display === 'flex'; },
     /* ---- кнопки ---- */
+    onDoors(fn) { el.btnDoors.onclick = fn; },
+    showDoorsOpen(open) {
+      el.btnDoors.textContent = open ? 'Закрыть двери' : 'Открыть двери';
+      el.btnDoors.setAttribute('aria-pressed', String(open));
+    },
     onSwap(fn) { el.btnSwap.onclick = fn; },
     onDrive(fn) { el.btnDrive.onclick = fn; },
     onMute(fn) { el.btnMute.onclick = fn; },
     setMuted(m) { el.btnMute.textContent = m ? '🔇' : '🔊'; },
-    setGarageTools(show) { el.btnSwap.style.display = el.btnDrive.style.display = show ? 'inline-block' : 'none'; },
+    setGarageTools(show) { el.btnDoors.style.display = el.btnSwap.style.display = el.btnDrive.style.display = show ? 'inline-block' : 'none'; },
     setDriveReady(ready, reason) {
       el.btnDrive.classList.toggle('disabled', !ready);
       el.btnDrive.title = ready ? 'Сесть за руль' : reason;

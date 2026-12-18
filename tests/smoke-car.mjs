@@ -77,10 +77,20 @@ const intruders = [];
 rig.group.traverse(o => {
   if (!o.isMesh) return;
   const bb = new THREE.Box3().setFromObject(o);
-  const cl = bb.clone().intersect(zone);
-  if (!cl.isEmpty()) {
-    const v = cl.getSize(new THREE.Vector3());
-    if (v.x > 0.02 && v.y > 0.02 && v.z > 0.02) intruders.push(bb.min.toArray().map(x => +x.toFixed(2)).join(',') + ' .. ' + bb.max.toArray().map(x => +x.toFixed(2)).join(','));
+  // One GLB mesh may contain both fenders. Its bounding box spans the
+  // engine even when every triangle lies completely outside the bay.
+  const inside = zone.clone().expandByScalar(-.02);
+  if (!bb.intersectsBox(inside)) return;
+  const {index, attributes: {position}} = o.geometry;
+  const tri = new THREE.Triangle();
+  for (let i=0; i<(index?.count ?? position.count); i+=3) {
+    for (const [j,v] of [tri.a,tri.b,tri.c].entries()) {
+      v.fromBufferAttribute(position,index ? index.getX(i+j) : i+j).applyMatrix4(o.matrixWorld);
+    }
+    if (inside.intersectsTriangle(tri)) {
+      intruders.push(o.name || o.uuid);
+      break;
+    }
   }
 });
 ok(intruders.length === 0, 'зона двигателя пуста' + (intruders.length ? '; вторжения: ' + intruders.join(' | ') : ''));
@@ -89,5 +99,17 @@ ok(intruders.length === 0, 'зона двигателя пуста' + (intruders
 rig.api.setHood(1); rig.api.setDoor('FL', 1); rig.api.setSteer(0.5); rig.api.spin(1);
 rig.api.setGauges(120, 3000, 0.5, 0.5); rig.api.setLights(true); rig.api.setBrake(true); rig.api.setReverse(true);
 rig.api.update(0.016); rig.api.update(1);
-ok(true, 'api-вызовы прошли');
+rig.api.setDoor('FR', 1);
+rig.api.update(2);
+ok(rig.doors.FL.rotation.y < -1 && rig.doors.FR.rotation.y > 1, 'обе двери открываются наружу');
+for (const [id, door] of Object.entries(rig.doors)) {
+  const panel = door.children.filter(m => m.userData.role === 'door'+id);
+  ok(panel.length > 1 && panel.some(m => m.material.transparent), id+' стекло и панель на одном шарнире');
+}
+ok(rig.hoodPivot.rotation.z > .9 && hood.children.some(m => m.userData.role === 'hood'), 'поднята панель капота из GLB');
+for (const [name, materials] of Object.entries(rig.lights)) {
+  const attached = new Set();
+  rig.group.traverse(o => { if (o.isMesh) attached.add(o.material); });
+  ok(materials.every(m => attached.has(m) && m.emissiveIntensity > 0), name+' на модели');
+}
 console.log('готово');

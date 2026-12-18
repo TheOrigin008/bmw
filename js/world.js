@@ -8,6 +8,7 @@ import {
   mat, mesh, box, rbox, cyl, cylX, torus, lathe, canvasTex, labelMesh,
   group, place, clamp, lerp, smoothstep, polygon, extrudeMeshZ, mulberry32,
 } from './util.js';
+import { createSky } from './sky.js';
 
 /* ---------------- локальные canvas-текстуры ---------------- */
 
@@ -92,51 +93,8 @@ export function createWorld(scene, renderer) {
   const aniso = renderer?.capabilities?.getMaxAnisotropy?.() ?? 4;
   const V3 = (x, y, z) => new THREE.Vector3(x, y, z);
 
-  /* ---------------- небо и свет ---------------- */
-  const sunDir = V3(0.60, 0.62, 0.30).normalize();
-  const HORIZON = new THREE.Color('#cfe6ff');
-  if (scene) {
-    scene.background = HORIZON.clone();
-    scene.fog = new THREE.Fog(0xcfe6ff, 180, 900);
-  }
-  const sky = new THREE.Mesh(
-    new THREE.SphereGeometry(1500, 32, 15),
-    new THREE.ShaderMaterial({
-      side: THREE.BackSide, depthWrite: false, fog: false,
-      uniforms: {
-        top: { value: new THREE.Color('#2a6fd6') },
-        hor: { value: HORIZON.clone() },
-        sunDir: { value: sunDir.clone() },
-      },
-      vertexShader: /* glsl */`
-        varying vec3 vDir;
-        void main() { vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-      fragmentShader: /* glsl */`
-        uniform vec3 top; uniform vec3 hor; uniform vec3 sunDir;
-        varying vec3 vDir;
-        void main() {
-          vec3 d = normalize(vDir);
-          float h = d.y;
-          vec3 col = mix(hor, top, pow(smoothstep(0.0, 0.52, h), 0.82));
-          if (h < 0.0) col = mix(hor, vec3(0.74, 0.79, 0.84), smoothstep(0.0, -0.25, h));
-          float s = max(dot(d, normalize(sunDir)), 0.0);
-          col += vec3(1.0, 0.97, 0.86) * pow(s, 1400.0) * 1.4;   // диск
-          col += vec3(1.0, 0.94, 0.80) * pow(s, 24.0) * 0.16;    // тёплый ореол
-          gl_FragColor = vec4(col, 1.0);
-        }`,
-    }),
-  );
-  sky.frustumCulled = false;
-  W.add(sky);
-
-  const sun = new THREE.DirectionalLight(0xfff4e0, 3.0);
-  sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
-  Object.assign(sun.shadow.camera, { left: -45, right: 45, top: 45, bottom: -45, near: 40, far: 520 });
-  sun.shadow.bias = -0.00025; sun.shadow.normalBias = 0.06;
-  W.add(sun); W.add(sun.target);
-  const hemi = new THREE.HemisphereLight(0xbfe0ff, 0x6f8a4a, 0.75);
-  W.add(hemi);
+  /* ---------------- небо и свет (общий модуль js/sky.js) ---------------- */
+  const { sun, hemi, sunDir } = createSky(scene, { parent: W, radius: 1500 });
 
   /* ---------------- дороги: петля ~2 км + подъездная ---------------- */
   const loop = new THREE.CatmullRomCurve3([

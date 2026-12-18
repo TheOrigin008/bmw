@@ -1,36 +1,48 @@
-// js/driving.js — езда от первого лица: аркадная физика, камеры, HUD.
+// js/driving.js — езда от первого лица: жёсткое тело из js/vehicle.js, камеры, HUD, клавиши.
 //
 // ПОТОК: enter() → камера летит к двери водителя и внутрь (дверь открывается/закрывается)
 // → «E — завести двигатель» → стартер → холостые, ворота открываются, onEvent('engine-on')
 // → ездим → вернулись в бокс и встали → «G — заглушить и выйти» → onEvent('parked'),
 // главный код зовёт exit() (HUD убирается, onEvent('engine-off')).
 //
-// ФИЗИКА: велосипед — yawRate = v/L·tan(руль); скорость в системе машины (vF вперёд, vR вбок),
-// поворот руля перепроецирует скорость (машина повернулась — вектор запаздывает), боковое
-// сцепление гасит vR; ручник рыхлит сцепление → занос. Кузов — капсула из двух окружностей.
+// ФИЗИКА: аркадный «велосипед» выпилен — машину двигает симулятор из js/vehicle.js:
+// задний привод, открытый дифференциал, сцепление, пробуксовка, блокировка колёс,
+// перенос веса, занос, ручник на заднюю ось, глохнущий мотор — без ABS и стабилизации.
+// Порядок кадра: ввод → veh.advance(dt) фиксированными шагами 240 Гц (frame dt клампится
+// до 8 подшагов — просадка кадра не взрывает симуляцию; интерполяция позы между прошлым
+// и текущим шагом уже внутри vehicle) → state.pos/quat пишутся в car.group. Симуляция
+// крутится всегда, пока режим активен: и в облёте камеры, и с заглушенным мотором —
+// тогда газ на нуле и педаль тормоза удерживается, чтобы машина не катилась.
+//
+// МИР (всё необязательное; тестовые стенды живут на запасных путях):
+//   ground { heightAt(x, z, yMax), typeAt(x, z) } — иначе плоская земля y = 0;
+//   statics { query(x, z, r), add, remove } — город даёт свой индекс (стены гаража и
+//     ворота там уже есть и переключаются им самим); БЕЗ statics строим свой
+//     createStaticIndex() с garageShapes(GAR), и ворота держим фигурой, пока проём
+//     ниже 1.46 м (дверь открылась — фигуру сняли, можно выехать);
+//   roads { nearestDrivable(x, z, maxR) } — иначе R телепортирует к (6, 0), носом к гаражу;
+//   music — головное устройство: в салоне наведение курсором (raycast по music.hitObjects),
+//     клик — вставить/извлечь диск, колесо — громкость, power по зажиганию.
 import * as THREE from 'three';
 import { clamp, lerp, smoothstep } from './util.js';
+import { createVehicle, VEHICLE_STEP, VEHICLE_TUNING } from './vehicle.js';
+import { createStaticIndex, garageShapes } from './city/static.js';
 
 // Габариты гаража (интерьер) — те же константы, что у модуля гаража
 export const GAR = { minX: -5.6, maxX: 3.0, minZ: -4.2, maxZ: 4.2, gateHalf: 1.8, gateH: 2.7, wall: 0.4 };
-const WORLD = 520;      // граница мира, м
-const WHEEL_R = 0.32;   // радиус колеса, м
-const WHEELBASE = 2.7;  // база, м
-const CAR_R = 0.85;     // радиус «колеса» капсулы столкновений
-const AXLE = 1.25;      // капсула: окружности на ±AXLE вдоль носа
-const TRACTION = 7.0;   // предел сцепления, м/с²
-const RPM_DOWN = 1800;  // автомат: вниз ниже этих оборотов
-const FLY_TIME = 1.6;   // облёт камеры в enter(), с
 
-/** Стены гаража как AABB (в плоскости XZ) */
-const WALLS = [
-  { x1: GAR.minX - GAR.wall, x2: GAR.minX, z1: GAR.minZ - GAR.wall, z2: GAR.maxZ + GAR.wall }, // задняя
-  { x1: GAR.minX - GAR.wall, x2: GAR.maxX + GAR.wall, z1: GAR.maxZ, z2: GAR.maxZ + GAR.wall }, // стена +Z
-  { x1: GAR.minX - GAR.wall, x2: GAR.maxX + GAR.wall, z1: GAR.minZ - GAR.wall, z2: GAR.minZ }, // стена −Z
-  { x1: GAR.maxX, x2: GAR.maxX + GAR.wall, z1: GAR.minZ, z2: -GAR.gateHalf }, // простенок слева от ворот
-  { x1: GAR.maxX, x2: GAR.maxX + GAR.wall, z1: GAR.gateHalf, z2: GAR.maxZ },  // простенок справа
-];
-const GATE = { x1: GAR.maxX, x2: GAR.maxX + GAR.wall, z1: -GAR.gateHalf, z2: GAR.gateHalf }; // проём до подъёма нижней секции выше крыши
+const TIRE_R = 0.322;                   // радиус колеса, м (CAR.tireR = DIMS.tireR в vehicle.js)
+const FLY_TIME = 1.6;                   // облёт камеры в enter(), с
+const MAX_FRAME_DT = VEHICLE_STEP * 8;  // не более 8 подшагов физики за кадр
+const GATE_OPEN_M = 1.46;               // проём, выше которого ворота не мешают выезду
+const LOOK_YAW = 150 * Math.PI / 180;   // предел свободного обзора по горизонтали, рад
+const LOOK_PITCH = 1.05;                // …и по вертикали, рад
+const STEER_RATIO = VEHICLE_TUNING.steerRatio; // руль→колёса, для визуализации руля
+// Запасной spec, если enter() вызвали без характеристики (стенды)
+const DEFAULT_SPEC = {
+  name: 'M52B28', layout: 'I6', cylinders: 6, torqueNm: 280, NmRpm: 3950,
+  redline: 6200, idle: 800, gears: [3.55, 2.16, 1.37, 1.0, 0.81], finalDrive: 2.93, massKg: 174,
+};
 
 /** Движение к цели с ограничением скорости шага (плавный ввод руля) */
 function approach(cur, target, maxStep) {
@@ -38,216 +50,225 @@ function approach(cur, target, maxStep) {
   return Math.abs(d) <= maxStep ? target : cur + Math.sign(d) * maxStep;
 }
 
+/** Разница углов, приведённая к [−π, π] */
+function angDiff(a, b) {
+  let d = (a - b) % (Math.PI * 2);
+  if (d > Math.PI) d -= Math.PI * 2;
+  if (d < -Math.PI) d += Math.PI * 2;
+  return d;
+}
+
+/** секунды трека → «м:сс» */
+const fmtT = (t) => { t = Math.max(0, t | 0); return ((t / 60) | 0) + ':' + String(t % 60).padStart(2, '0'); };
+
 export function createDriving(ctx) {
-  const { scene, camera, car, garage, audio, onEvent } = ctx;
+  const { scene, camera, renderer, car, garage, audio, onEvent } = ctx;
+  const music = ctx.music || null;
+  const canvas = renderer && renderer.domElement ? renderer.domElement : null;
+  const emit = (type) => { if (typeof onEvent === 'function') onEvent(type); };
+
+  // ---- мир: земля/статику/дороги даёт city.js, в стендах — запасные варианты ----
+  const ground = ctx.ground || { heightAt: () => 0, typeAt: () => 0 };
+  const roads = ctx.roads || null;
+  let statics = ctx.statics || null;   // city.js кладёт стены гаража и ворота сам
+  let fbIndex = null, gateShape = null;
+  if (!statics) {
+    // Запасной путь (стенды): свой индекс со стенами гаража; ворота переключаем сами
+    fbIndex = createStaticIndex();
+    const shapes = garageShapes(GAR);
+    for (const b of shapes.boxes) fbIndex.add(b);
+    gateShape = shapes.gate;
+    statics = fbIndex;
+  }
 
   // ---- состояние (оно же наружу как state) ----
   const S = {
     active: false,
-    phase: 'off',        // off | fly | inside | starting | drive
+    phase: 'off',          // off | fly | inside | drive
     spec: null, rig: null,
     flyT: 0,
-    engineOn: false, parked: false,
-    x: 0, z: 0, heading: 0,       // поза машины (пишется в car.group)
-    vF: 0, vR: 0,                 // скорость в системе машины: вперёд/вбок, м/с
-    steer: 0, rpm: 0, gear: 1, reverse: false,
-    throttle: 0, brakeIn: 0, load: 0, acc: 0,
-    handbrake: false, lights: false,
-    camMode: 0,          // 0 салон, 1 капот, 2 сзади
-    pitch: 0, roll: 0, accSm: 0,
+    veh: null,             // инстанс js/vehicle.js
+    engineOn: false, cranking: false, stalled: false, parked: false,
+    rpm: 0, gear: 0, speed: 0,       // м/с — модуль продольной скорости
+    throttle: 0, brake: 0, handbrake: false, lights: false,
+    camMode: 0,            // 0 салон, 1 капот, 2 сзади
     camPos: new THREE.Vector3(), camSnap: true,
-    hornT: 0, hitCd: 0, time: 0,
+    lookYaw: 0, lookPitch: 0, lookYawT: 0, lookPitchT: 0, lookDrag: false,
+    muHover: false, down: null, lastX: 0, lastY: 0,
+    sag: 0,                // статический прогиб подвески — пересчёт travel для api.setTravel
+    hornT: 0, hitCd: 0, bumpCd: 0, time: 0,
     keys: Object.create(null),
   };
   const rig = () => (S.rig || car);
-  const emit = (type) => { if (typeof onEvent === 'function') onEvent(type); };
-  const speed = () => Math.abs(S.vF);
-  const insideBox = () => S.x < 2.4 && Math.abs(S.z) < 1.4;
+  const insideBox = () => veh.state.pos.x < 2.4 && Math.abs(veh.state.pos.z) < 1.4;
 
-  // ---- клавиши: слушаем только пока active ----
-  const PREVENT = new Set(['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
+  let veh = null; // создаётся в enter()
+
+  /** Поза машины из симулятора в группу модели (origin на земле между осями) */
+  function writePose() {
+    const g = rig().group;
+    g.position.copy(veh.state.pos);
+    g.quaternion.copy(veh.state.quat);
+  }
+
+  // ================== ВВОД: КЛАВИШИ ==================
+  const PREVENT = new Set(['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+    'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyE', 'KeyG', 'KeyR', 'KeyL', 'KeyM', 'KeyC',
+    'KeyX', 'KeyZ', 'KeyH', 'ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight']);
   const KEY = (c) => !!S.keys[c];
   function onKeyDown(e) {
     if (!S.active) return;
-    if (PREVENT.has(e.code)) e.preventDefault();
+    if (PREVENT.has(e.code)) e.preventDefault(); // и Space/стрелки, и Ctrl+клавиша (Ctrl+S и пр.)
     S.keys[e.code] = true;
+    if (e.repeat) return; // разовые действия по автоповтору не дёргаем
     switch (e.code) {
-      case 'KeyC': S.camMode = (S.camMode + 1) % 3; S.camSnap = true; audio.click(); break;
+      case 'KeyC': S.camMode = (S.camMode + 1) % 3; S.camSnap = true; if (audio) audio.click(); break;
       case 'KeyE': tryStart(); break;
       case 'KeyG': tryPark(); break;
-      case 'KeyR': resetCar(); break;
-      case 'KeyL': S.lights = !S.lights; audio.click(); rig().api.setLights(S.lights); break;
+      case 'KeyR': pushToRoad(); break;
+      case 'KeyL': S.lights = !S.lights; if (audio) audio.click(); rig().api.setLights?.(S.lights); break;
+      case 'KeyM': emit('minimap'); break; // карту ведёт main.js
+      case 'KeyX': case 'ShiftLeft': case 'ShiftRight': if (veh) veh.shift(1); break;
+      case 'KeyZ': case 'ControlLeft': case 'ControlRight': if (veh) veh.shift(-1); break;
       // KeyH (сигнал) — удержание, обрабатывается в update
     }
   }
   function onKeyUp(e) { S.keys[e.code] = false; }
   // потеря фокуса — сбрасываем зажатые клавиши, иначе машина «уедет сама»
-  function onBlur() { S.keys = Object.create(null); }
+  function onBlur() {
+    S.keys = Object.create(null);
+    S.lookDrag = false;
+    S.down = null;
+  }
 
-  // ---- E: стартер → двигатель, ворота, событие ----
+  /** Клавиши → входы симулятора; без мотора газ на нуле и тормоз удержан */
+  function mapInput(dt) {
+    const drive = S.engineOn && !S.parked;
+    const thr = drive && (KEY('KeyW') || KEY('ArrowUp')) ? 1 : 0;
+    const brk = drive && (KEY('KeyS') || KEY('ArrowDown')) ? 1 : 0;
+    veh.input.throttle = thr;
+    veh.input.brake = drive ? brk : 1;
+    veh.input.handbrake = S.parked ? true : KEY('Space');
+    S.throttle = thr; S.brake = brk; S.handbrake = veh.input.handbrake;
+
+    // руль: рампный ввод с быстрым самовозвратом; максимум ввода слегка падает
+    // со скоростью (ограничение рук водителя, не стабилизация)
+    const spd = S.speed;
+    const steerIn = (KEY('KeyA') || KEY('ArrowLeft') ? 1 : 0) - (KEY('KeyD') || KEY('ArrowRight') ? 1 : 0);
+    const maxIn = lerp(1, 0.45, smoothstep(spd / 38));
+    const rate = steerIn !== 0 ? lerp(2.6, 1.3, smoothstep(spd / 40)) : 3.6;
+    veh.input.steer = approach(veh.input.steer, steerIn * maxIn, rate * dt);
+  }
+
+  // ================== ПОТОК: СТАРТ / ОСТАНОВКА / ДОРОГА ==================
+  // E: стартер (звук) + motor crank в vehicle; ловим момент «схватился» опросом
   function tryStart() {
-    if (S.phase !== 'inside' || S.engineOn) return;
-    S.phase = 'starting';
-    audio.starter(() => {
-      if (!S.active || S.phase !== 'starting') return;
-      S.engineOn = true; S.phase = 'drive';
+    if (S.phase === 'fly' || S.engineOn || S.cranking) return;
+    S.cranking = true;
+    S.stalled = false;
+    if (audio) audio.starter();
+    veh.engineStart();
+  }
+  // мотор завёлся: звук двигателя, ворота, музыка, событие
+  function finishEngineOn() {
+    S.phase = 'drive';
+    if (audio) {
       audio.engine.start(S.spec);
       audio.ding();
-      if (garage && garage.api) garage.api.setDoor(1); // ворота открываются
-      emit('engine-on');
-    });
+    }
+    if (garage && garage.api) garage.api.setDoor(1);
+    if (music) music.power(true);
+    emit('engine-on');
   }
-  // ---- G: заглушиться и выйти (только если вернулись в бокс и встали) ----
+  // мотор заглох (событие 'stall' из vehicle или переход engineOn→false)
+  function onEngineDied() {
+    if (audio) {
+      audio.engine.stop();
+      audio.clunk();
+    }
+    if (music) music.power(false);
+  }
+  // G: заглушиться и выйти (только если вернулись в бокс и встали)
   function tryPark() {
-    if (!S.engineOn || S.parked) return;
-    if (!(insideBox() && speed() < 0.5)) return;
+    if (S.phase === 'fly' || !S.engineOn || S.parked) return;
+    if (!(insideBox() && S.speed < 0.5)) return;
     S.parked = true;
-    S.engineOn = false;
-    audio.engine.stop();
-    audio.clunk();
+    S.cranking = false;
+    veh.engineStop();
+    if (audio) {
+      audio.engine.stop();
+      audio.clunk();
+    }
+    if (music) music.power(false);
     emit('parked'); // главный код вызовет exit()
   }
-  // ---- R: телепорт перед воротами, носом к гаражу ----
-  function resetCar() {
-    if (!S.active) return;
-    S.x = 6; S.z = 0; S.heading = Math.PI;
-    S.vF = 0; S.vR = 0; S.steer = 0; S.gear = 1; S.reverse = false;
-    S.camSnap = true;
-    audio.thunk();
-  }
-
-  // ================== ФИЗИКА ==================
-  function physics(dt) {
-    const spec = S.spec;
-    const throttle = KEY('KeyW') || KEY('ArrowUp') ? 1 : 0;
-    const braking = KEY('KeyS') || KEY('ArrowDown') ? 1 : 0;
-    const steerIn = (KEY('KeyA') || KEY('ArrowLeft') ? 1 : 0) - (KEY('KeyD') || KEY('ArrowRight') ? 1 : 0);
-    S.handbrake = KEY('Space');
-    S.throttle = throttle; S.brakeIn = braking;
-
-    // -- руль: максимум 0.55 рад на месте → 0.08 на скорости; плавный ввод, быстрый самовозврат
-    const spd = speed();
-    const maxSteer = lerp(0.55, 0.08, smoothstep(spd / 28));
-    const rate = steerIn !== 0 ? lerp(2.4, 1.4, smoothstep(spd / 30)) : 3.4;
-    S.steer = approach(S.steer, steerIn * maxSteer, rate * dt);
-
-    // -- задний ход: на малой скорости S включает «R», W возвращает «D»
-    if (spd < 0.35) {
-      if (throttle) S.reverse = false;
-      if (braking) S.reverse = true;
-    }
-    const fwdThrottle = throttle && !S.reverse ? 1 : 0;
-    const revThrottle = braking && S.reverse ? 1 : 0;
-    const brakePedal = (throttle && S.vF < -0.35) || (braking && S.vF > 0.35) ? 1 : 0;
-    S.load = Math.max(fwdThrottle, revThrottle);
-
-    // -- коробка-автомат: вверх у отсечки, вниз ниже RPM_DOWN
-    const gears = spec.gears;
-    const aRatio = Math.abs(S.reverse ? gears[0] * 0.9 : gears[clamp(S.gear, 1, gears.length) - 1] * spec.finalDrive);
-    const wheelRpm = spd / WHEEL_R * aRatio * 60 / (2 * Math.PI);
-    if (!S.reverse) {
-      if (S.gear < gears.length && wheelRpm > spec.redline * 0.97) { S.gear++; audio.click(); }
-      else if (S.gear > 1 && wheelRpm < RPM_DOWN) { S.gear--; audio.click(); }
-    }
-
-    // -- обороты: от колёс, на малом ходу — «сцепление» (свободное ревение)
-    const freeRev = S.load && spd < 2 ? lerp(spec.idle, spec.idle + 2600, S.load) : 0;
-    const rpmTarget = clamp(Math.max(spec.idle, wheelRpm, freeRev), spec.idle, spec.redline + 300);
-    S.rpm = lerp(S.rpm, rpmTarget, 1 - Math.exp(-dt * 7));
-
-    // -- момент: парабола с пиком torqueNm на NmRpm, отсечка на redline
-    const s = (S.rpm - spec.NmRpm) / (spec.NmRpm * 1.6);
-    const T = Math.abs(s) >= 1 || S.rpm > spec.redline ? 0 : spec.torqueNm * (1 - s * s);
-    let F = 0;
-    if (S.load) {
-      F = (revThrottle ? -1 : 1) * T * aRatio * 0.85 / WHEEL_R;
-      F = clamp(F, -spec.massKg * TRACTION, spec.massKg * TRACTION); // сцепление
-    }
-    // -- сопротивления: воздух 0.5·ρ·CdA·v², качение 0.015·m·g
-    const drag = 0.5 * 1.2 * 0.66 * S.vF * S.vF;
-    const roll = 0.015 * spec.massKg * 9.81;
-    // -- тормоз (до 8 м/с²) и ручник
-    let Fbrake = 0;
-    if (brakePedal) Fbrake += spec.massKg * 8;
-    if (S.handbrake) Fbrake += spec.massKg * 5;
-    Fbrake = Math.min(Fbrake, spd * spec.massKg / Math.max(dt, 1e-4)); // не тормозить «в минус»
-    const vPrev = S.vF;
-    const a = (F - Math.sign(S.vF) * (drag + roll + Fbrake)) / spec.massKg;
-    const vNew = S.vF + a * dt;
-    // сопротивления не должны «переезжать» ноль
-    S.vF = (Math.sign(vNew) !== Math.sign(S.vF) && !S.load) ? 0 : vNew;
-    S.acc = (S.vF - vPrev) / Math.max(dt, 1e-4); // для клевка камеры
-
-    // -- велосипед: поворот, затем перепроецирование скорости в повернутую систему
-    const yawRate = S.vF / WHEELBASE * Math.tan(S.steer) * (S.handbrake ? 1.2 : 1);
-    S.heading += yawRate * dt;
-    const dth = yawRate * dt, cd = Math.cos(dth), sd = Math.sin(dth);
-    const nF = S.vF * cd + S.vR * sd;
-    const nR = S.vF * sd + S.vR * cd;
-    S.vF = nF; S.vR = nR;
-    // боковое сцепление: ручник сильно рыхлит зад → занос
-    const grip = S.handbrake ? 2.0 : 7.5;
-    S.vR *= Math.exp(-grip * dt);
-
-    // -- позиция: вперёд (cos, −sin), вбок — право (sin, cos)
-    const ch = Math.cos(S.heading), sh = Math.sin(S.heading);
-    S.x += (ch * S.vF + sh * S.vR) * dt;
-    S.z += (-sh * S.vF + ch * S.vR) * dt;
-    collide();
-  }
-
-  /** Капсула из двух окружностей против AABB стен и ворот + границы мира */
-  function collide() {
-    const ch = Math.cos(S.heading), sh = Math.sin(S.heading);
-    const clearance = garage?.api?.clearance ?? (garage?.api?.doorT ?? 1) * GAR.gateH;
-    const boxes = clearance < 1.46 ? WALLS.concat([GATE]) : WALLS;
-    for (const end of [AXLE, -AXLE]) {
-      let cx = S.x + ch * end, cz = S.z - sh * end;
-      for (const b of boxes) {
-        const nx = clamp(cx, b.x1, b.x2), nz = clamp(cz, b.z1, b.z2);
-        let dx = cx - nx, dz = cz - nz;
-        const d2 = dx * dx + dz * dz;
-        if (d2 >= CAR_R * CAR_R) continue;
-        let d = Math.sqrt(d2), px, pz;
-        if (d < 1e-5) { // центр внутри бокса — выталкиваем по минимальной оси
-          const l = cx - b.x1, r = b.x2 - cx, t = cz - b.z1, bo = b.z2 - cz;
-          const m = Math.min(l, r, t, bo);
-          px = m === l ? -1 : m === r ? 1 : 0;
-          pz = m === t ? -1 : m === bo ? 1 : 0;
-        } else { px = dx / d; pz = dz / d; }
-        const push = CAR_R - Math.min(d, CAR_R);
-        cx += px * push; cz += pz * push;
-        // гасим нормальную составляющую скорости (30% отскока), стук по силе удара
-        const vx = ch * S.vF + sh * S.vR, vz = -sh * S.vF + ch * S.vR;
-        const vn = vx * px + vz * pz;
-        if (vn < 0) {
-          const nvx = vx - px * vn * 1.3, nvz = vz - pz * vn * 1.3;
-          S.vF = nvx * ch - nvz * sh;
-          S.vR = nvx * sh + nvz * ch;
-          const impact = -vn;
-          if (impact > 1.2 && S.hitCd <= 0) { audio.thunk(); S.hitCd = 0.3; }
-          else if (impact > 0.5 && S.hitCd <= 0) { audio.clunk(); S.hitCd = 0.3; }
-        }
+  // R: вытащить машину на ближайшую дорогу (или перед воротами на запасном пути)
+  function pushToRoad() {
+    if (S.phase === 'fly') return;
+    const pos = veh.state.pos;
+    const fwd = _v3.set(1, 0, 0).applyQuaternion(veh.state.quat);
+    const yaw = Math.atan2(-fwd.z, fwd.x);
+    let tx = 6, tz = 0, th = Math.PI;
+    let ty = ground.heightAt(tx, tz, 1e9);
+    if (roads && typeof roads.nearestDrivable === 'function') {
+      const r = roads.nearestDrivable(pos.x, pos.z, 150);
+      if (r) {
+        // курс вдоль дороги или против — что ближе к текущему
+        const hA = Math.atan2(-r.dz, r.dx);
+        const hB = Math.atan2(r.dz, -r.dx);
+        th = Math.abs(angDiff(hA, yaw)) <= Math.abs(angDiff(hB, yaw)) ? hA : hB;
+        tx = r.x; tz = r.z;
+        ty = ground.heightAt(r.x, r.z, 1e9);
       }
-      S.x = cx - ch * end;
-      S.z = cz - sh * end;
     }
-    // границы мира ±520
-    const lim = WORLD - 2;
-    if (Math.abs(S.x) > lim) { S.x = clamp(S.x, -lim, lim); S.vF *= 0.2; S.vR *= 0.2; }
-    if (Math.abs(S.z) > lim) { S.z = clamp(S.z, -lim, lim); S.vF *= 0.2; S.vR *= 0.2; }
+    if (!Number.isFinite(ty) || ty < -1e7) ty = 0;
+    veh.teleport(tx, ty, tz, th);
+    S.camSnap = true;
+    if (audio) audio.thunk();
+  }
+
+  // ================== СОБЫТИЯ СИМУЛЯТОРА → ЗВУК ==================
+  function vehEvent(type) {
+    if (!S.active) return;
+    switch (type) {
+      case 'impact': // удар кузовом
+        if (S.hitCd <= 0) { if (audio) audio.thunk(); S.hitCd = 0.25; }
+        break;
+      case 'bump': // пробой подвески / бордюр
+        if (S.bumpCd <= 0) {
+          if (audio) (audio.curbHit ? audio.curbHit() : audio.clunk());
+          S.bumpCd = 0.3;
+        }
+        break;
+      case 'land': if (audio) audio.clunk(); break;
+      case 'shift': if (audio) (audio.gearLash ? audio.gearLash() : audio.click()); break;
+      case 'stall': S.stalled = true; onEngineDied(); break;
+    }
   }
 
   // ================== КАМЕРЫ ==================
-  const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _q = new THREE.Quaternion(), _e = new THREE.Euler();
+  const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3();
+  const _q = new THREE.Quaternion(), _qy = new THREE.Quaternion(), _qp = new THREE.Quaternion();
+  const _f = new THREE.Vector3(), _u = new THREE.Vector3(), _r = new THREE.Vector3();
+  const AXIS_Y = new THREE.Vector3(0, 1, 0), AXIS_X = new THREE.Vector3(1, 0, 0);
   const DOOR_OUT = new THREE.Vector3(-.12, 1.14, -1.14); // снаружи у двери водителя (локально)
   const HOOD = new THREE.Vector3(.84, 1.096, 0);
   const REAR = new THREE.Vector3(-5.5, 2.2, 0);
+  const FRONT = new THREE.Vector3(3.5, 1.1, 0);
 
-  /** Кватернион «как в салоне»: yaw по курсу + клевок и крен */
-  function cockpitQuat() {
-    _e.set(S.pitch - (S.camMode === 0 ? .236 : .055), S.heading - Math.PI / 2, S.roll, 'YXZ');
-    return _q.setFromEuler(_e);
+  /** Базис кузова из интерполированного кватерниона (для вибрации камеры) */
+  function carAxes() {
+    const q = veh.state.quat;
+    _f.set(1, 0, 0).applyQuaternion(q);
+    _u.set(0, 1, 0).applyQuaternion(q);
+    _r.set(0, 0, 1).applyQuaternion(q);
+  }
+  /** Кватернион «как в салоне»: полный крен/клевок машины + базовый разворот на нос + свободный обзор */
+  function cockpitQuat(out) {
+    const trim = S.camMode === 0 ? -0.09 : -0.055; // лёгкий «взгляд на капот»
+    _qy.setFromAxisAngle(AXIS_Y, -Math.PI / 2 + S.lookYaw);
+    _qp.setFromAxisAngle(AXIS_X, trim + S.lookPitch);
+    return (out || _q).copy(veh.state.quat).multiply(_qy).multiply(_qp);
   }
   /** Мировая точка локального крепления камеры */
   function localToWorld(local, out) {
@@ -263,16 +284,16 @@ export function createDriving(ctx) {
     const door = localToWorld(DOOR_OUT, _v2);
     const eye = localToWorld(rig().driverEye, _v);
     // Под затемнением переходим к водительской стороне, заходим через проём.
-    camera.position.copy(door).lerp(eye, smoothstep((t-.35)/.62));
+    camera.position.copy(door).lerp(eye, smoothstep((t - .35) / .62));
     camera.lookAt(eye);
     // в конце подмешиваем салонную ориентацию, чтобы без рывка сесть в cockpit
-    if (t > .44) camera.quaternion.slerp(cockpitQuat(), smoothstep((t - .44) / .49));
+    if (t > .44) camera.quaternion.slerp(cockpitQuat(_q), smoothstep((t - .44) / .49));
     // дверь водителя: открылась (0.12..0.42) и закрылась (0.74..1.0)
     const dT = t < 0.5 ? smoothstep((t - 0.12) / 0.3) : 1 - smoothstep((t - 0.74) / 0.26);
-    rig().api.setDoor('FL', clamp(dT, 0, 1));
+    rig().api.setDoor?.('FL', clamp(dT, 0, 1));
     if (S.flyT >= FLY_TIME) {
       S.phase = 'inside'; S.camSnap = true;
-      rig().api.setDoor('FL', 0);
+      rig().api.setDoor?.('FL', 0);
     }
   }
 
@@ -286,31 +307,105 @@ export function createDriving(ctx) {
     setFov(S.camMode === 0 ? Math.max(72, Math.min(87, 85 / camera.aspect)) : 56);
     rig().group.updateMatrixWorld(true);
     if (S.phase === 'fly') { flyCamera(dt); return; }
-    const local = S.camMode === 1 ? HOOD : S.camMode === 2 ? REAR : rig().driverEye;
-    const world = localToWorld(local, _v);
-    const ch = Math.cos(S.heading), sh = Math.sin(S.heading);
+    carAxes();
     if (S.camMode === 2) {
-      // сзади: позиция со сглаживанием, взгляд на машину
+      // сзади: позиция со сглаживанием, взгляд на машину; не проваливаемся под землю
+      const world = localToWorld(REAR, _v);
       if (S.camSnap) { S.camPos.copy(world); S.camSnap = false; }
       else S.camPos.lerp(world, 1 - Math.exp(-dt * 6));
       camera.position.copy(S.camPos);
-      camera.lookAt(_v2.set(S.x + ch * 3.5, 1.1, S.z - sh * 3.5));
+      const minY = ground.heightAt(S.camPos.x, S.camPos.z, 1e9) + 0.4;
+      if (camera.position.y < minY) camera.position.y = minY;
+      camera.lookAt(localToWorld(FRONT, _v2));
       return;
     }
-    // салон/капот: жёстко на точке + вибрация от rpm и скорости
-    const rn = S.spec ? S.rpm / Math.max(1, S.spec.redline) : 0;
-    const vib = S.engineOn ? 0.0035 * rn + 0.002 * Math.min(spdCache / 30, 1) : 0;
+    // свободный обзор: цель → значение при отпускании плавно возвращается в ноль
+    if (S.lookDrag) {
+      S.lookYaw = S.lookYawT;
+      S.lookPitch = S.lookPitchT;
+    } else {
+      const k = 1 - Math.exp(-dt * 7);
+      S.lookYaw += (0 - S.lookYaw) * k;
+      S.lookPitch += (0 - S.lookPitch) * k;
+      S.lookYawT = S.lookYaw;
+      S.lookPitchT = S.lookPitch;
+    }
+    // салон/капот: жёстко на точке кузова (крен и клевок видны) + вибрация от rpm и скорости
+    const world = localToWorld(S.camMode === 1 ? HOOD : rig().driverEye, _v);
+    const rn = S.engineOn && S.spec ? S.rpm / Math.max(1, S.spec.redline) : 0;
+    const vib = S.engineOn ? 0.0035 * rn + 0.002 * Math.min(S.speed / 30, 1) : 0;
     const px = (Math.sin(S.time * 61) + 0.6 * Math.sin(S.time * 47.3)) * vib;
     const py = Math.sin(S.time * 83.7) * vib * 0.8;
-    camera.position.set(world.x + sh * px, world.y + py, world.z + ch * px);
-    camera.quaternion.copy(cockpitQuat());
+    camera.position.set(
+      world.x + _r.x * px + _u.x * py,
+      world.y + _r.y * px + _u.y * py,
+      world.z + _r.z * px + _u.z * py,
+    );
+    camera.quaternion.copy(cockpitQuat(_q));
   }
+
+  // ================== МЫШЬ: СВОБОДНЫЙ ОБЗОР + ГОЛОВНОЕ УСТРОЙСТВО ==================
+  const ray = new THREE.Raycaster();
+  const ndc = new THREE.Vector2();
+  function setCursor(cur) {
+    if (canvas) canvas.style.cursor = cur || '';
+  }
+  function setHover(on) {
+    if (S.muHover === on) return;
+    S.muHover = on;
+    if (music) music.hover(on);
+    setCursor(on ? 'pointer' : '');
+  }
+  /** Наведение на головное устройство — только в салоне и после облёта */
+  function hoverCheck(e) {
+    if (!music || S.camMode !== 0 || S.phase === 'fly') { setHover(false); return; }
+    rig().group.updateMatrixWorld(true);
+    camera.updateMatrixWorld();
+    const w = canvas && canvas.clientWidth || 1280;
+    const h = canvas && canvas.clientHeight || 720;
+    ndc.set((e.clientX / w) * 2 - 1, -(e.clientY / h) * 2 + 1);
+    ray.setFromCamera(ndc, camera);
+    const hit = ray.intersectObjects(music.hitObjects, true);
+    setHover(hit.length > 0);
+  }
+  function onPointerDown(e) {
+    if (!S.active) return;
+    if (e.button === 2) { // правая — свободный обзор
+      S.lookDrag = true;
+      S.lastX = e.clientX; S.lastY = e.clientY;
+      return;
+    }
+    if (e.button === 0) S.down = { x: e.clientX, y: e.clientY }; // левая — клик по магнитоле
+  }
+  function onPointerMove(e) {
+    if (!S.active) return;
+    if (S.lookDrag) {
+      S.lookYawT = clamp(S.lookYawT - (e.clientX - S.lastX) * 0.0031, -LOOK_YAW, LOOK_YAW);
+      S.lookPitchT = clamp(S.lookPitchT - (e.clientY - S.lastY) * 0.0031, -LOOK_PITCH, LOOK_PITCH);
+    }
+    S.lastX = e.clientX; S.lastY = e.clientY;
+    hoverCheck(e);
+  }
+  function onPointerUp(e) {
+    if (!S.active) return;
+    if (e.button === 2) { S.lookDrag = false; return; }
+    if (e.button === 0 && S.down) {
+      const moved = (e.clientX - S.down.x) ** 2 + (e.clientY - S.down.y) ** 2;
+      if (moved < 49 && S.muHover && music) music.click();
+      S.down = null;
+    }
+  }
+  function onWheel(e) {
+    if (!S.active) return;
+    if (S.muHover && music) music.wheel(e.deltaY);
+  }
+  function onContextMenu(e) { e.preventDefault(); }
 
   // ================== HUD ==================
   let hud = null, hudHint = '';
   const HINT_IN = '<b>E</b> — завести двигатель';
   const HINT_PARK = '<b>G</b> — заглушить и выйти &nbsp;·&nbsp; W/S — газ и тормоз · A/D — руль · Space — ручник';
-  const HINT_DRIVE = 'W/S — газ и тормоз · A/D — руль · Space — ручник · C — камера · L — фары · H — сигнал · R — если застрял';
+  const HINT_DRIVE = 'W/S — газ и тормоз · A/D — руль · Shift/X — вверх · Ctrl/Z — вниз · Space — ручник · C — камера · L — фары · H — сигнал · R — на дорогу · M — карта · G — выйти в боксе';
   function buildHUD() {
     const style = document.createElement('style');
     style.id = 'drive-hud-style';
@@ -326,6 +421,9 @@ export function createDriving(ctx) {
 #drive-hud .dh-rpmfill{height:100%;width:0%;background:#ff9d2e;border-radius:5px}
 #drive-hud .dh-tick{position:absolute;top:0;bottom:0;width:2px;background:rgba(255,80,60,.95)}
 #drive-hud .dh-name{font-size:12px;color:#b9b4aa;letter-spacing:.4px}
+#drive-hud .dh-stall{left:50%;top:16%;transform:translateX(-50%);padding:10px 22px;font-size:18px;font-weight:600;background:rgba(122,26,18,.9);border:1px solid rgba(255,90,70,.45);border-radius:12px;display:none}
+#drive-hud .dh-stall b{color:#ffb08f}
+#drive-hud .dh-music{right:18px;bottom:64px;padding:6px 14px;font-size:13px;color:#d8d4cb;display:none;white-space:nowrap}
 #drive-hud .dh-hint{right:18px;bottom:18px;max-width:calc(100vw - 72px);padding:10px 18px;font-size:14px;color:#d8d4cb;white-space:normal}
 #drive-hud .dh-hint b{color:#ff9d2e}
 `;
@@ -340,6 +438,8 @@ export function createDriving(ctx) {
     <div class="dh-name" id="dh-name"></div>
   </div>
 </div>
+<div class="dh-panel dh-stall" id="dh-stall">Заглох! <b>E</b> — завести</div>
+<div class="dh-panel dh-music" id="dh-music"></div>
 <div class="dh-panel dh-hint" id="dh-hint"></div>`;
     document.body.appendChild(style);
     document.body.appendChild(el);
@@ -350,6 +450,8 @@ export function createDriving(ctx) {
       rpm: el.querySelector('#dh-rpmfill'),
       tick: el.querySelector('#dh-tick'),
       name: el.querySelector('#dh-name'),
+      stall: el.querySelector('#dh-stall'),
+      musicLine: el.querySelector('#dh-music'),
       hint: el.querySelector('#dh-hint'),
     };
     hud.name.textContent = (S.spec && S.spec.name) || '';
@@ -367,48 +469,65 @@ export function createDriving(ctx) {
     hud.hint.innerHTML = html;
   }
   function updateHUD() {
-    if (!hud || !S.spec) return;
-    hud.speed.textContent = Math.round(spdCache * 3.6);
-    hud.gear.textContent = S.reverse ? 'R' : (spdCache < 0.3 ? 'N' : String(S.gear));
-    hud.rpm.style.width = clamp(S.rpm / (S.spec.redline * 1.08) * 100, 0, 100) + '%';
-    hud.rpm.style.background = S.rpm > S.spec.redline * 0.93 ? '#ff5040' : '#ff9d2e';
-    if (S.phase === 'starting') setHint('Стартер...');
-    else if (!S.engineOn) setHint(HINT_IN);
-    else if (insideBox() && spdCache < 0.5) setHint(HINT_PARK);
-    else setHint(HINT_DRIVE);
+    if (!hud) return;
+    hud.speed.textContent = Math.round(S.speed * 3.6);
+    hud.gear.textContent = S.gear === -1 ? 'R' : S.gear === 0 ? 'N' : String(S.gear);
+    const redline = (S.spec && S.spec.redline) || 6500;
+    hud.rpm.style.width = clamp(S.rpm / (redline * 1.08) * 100, 0, 100) + '%';
+    hud.rpm.style.background = S.rpm > redline * 0.93 ? '#ff5040' : '#ff9d2e';
+    hud.stall.style.display = S.stalled ? 'block' : 'none';
+    // строка магнитолы: название и время, пока диск внутри
+    if (music && music.info) {
+      const mi = music.info();
+      if (mi.loaded === 'disc' && mi.title) {
+        hud.musicLine.style.display = 'block';
+        hud.musicLine.textContent = mi.title + ' · ' + fmtT(mi.time) + ' / ' + fmtT(mi.duration) + (mi.playing ? '' : ' (пауза)');
+      } else hud.musicLine.style.display = 'none';
+    }
+    // подсказки по приоритету: стартер → глохнуть → магнитола под курсором → парковка → помощь
+    let hint;
+    if (S.cranking) hint = 'Стартер...';
+    else if (S.stalled) hint = '<b>E</b> — завести';
+    else if (!S.engineOn) hint = HINT_IN;
+    else if (S.muHover && music && music.hint()) hint = music.hint();
+    else if (insideBox() && S.speed < 0.5) hint = HINT_PARK;
+    else hint = HINT_DRIVE;
+    setHint(hint);
   }
 
-  // ================== ГЛАВНЫЙ ЦИКЛ ==================
-  let spdCache = 0; // |vF| последнего кадра — для камеры/HUD
-  function update(dt) {
-    if (!S.active) return;
-    dt = clamp(dt, 0.0001, 0.05);
-    S.time += dt;
-    S.hitCd = Math.max(0, S.hitCd - dt);
-
-    if (S.phase === 'fly') {
-      updateCamera(dt);
-      updateHUD();
-      return;
-    }
-    if (S.engineOn && S.phase === 'drive') physics(dt);
-    else { S.throttle = 0; S.brakeIn = 0; S.load = 0; }
-
-    spdCache = speed();
-    // поза машины — в группу
-    const g = rig().group;
-    g.position.x = S.x; g.position.z = S.z;
-    g.rotation.y = S.heading;
-    // колёса, руль, стрелки, свет
+  // ================== ВИЗУАЛ И ЗВУК КАЖДЫЙ КАДР ==================
+  function visuals(dt) {
+    const vs = veh.state;
     const api = rig().api;
-    api.setSteer(S.steer);
-    api.setSteeringWheel(-S.steer * 14);
-    api.spin(S.vF * dt);
-    api.setGauges(spdCache * 3.6, S.rpm, 0.8, 0.5);
-    api.setBrake(S.engineOn && (S.brakeIn && S.vF > 0.35 || S.handbrake));
-    api.setReverse(S.engineOn && S.reverse && spdCache > 0.05);
-    // звук двигателя
-    if (audio && audio.engine) audio.engine.update(S.rpm, S.load, dt);
+    // руль: дорожные углы с Аккерманом (рад, + влево) и руль в кабине (то же направление, что раньше)
+    if (api.setSteer) api.setSteer(vs.steerL, vs.steerR);
+    if (api.setSteeringWheel) api.setSteeringWheel(-(vs.steerL + vs.steerR) * 0.5 * STEER_RATIO);
+    // колёса: спин и ход подвески — пробуксовка и блокировка видны
+    if (api.spinWheel) {
+      for (let i = 0; i < 4; i++) api.spinWheel(i, vs.wheels[i].spinRate * TIRE_R * dt);
+    } else if (api.spin) api.spin(vs.speed * dt);
+    if (api.setTravel) {
+      for (let i = 0; i < 4; i++) api.setTravel(i, clamp(vs.wheels[i].travel - S.sag, -0.26, 0.26));
+    }
+    if (api.setGauges) api.setGauges(S.speed * 3.6, S.rpm, 0.8, 0.5);
+    if (api.setBrake) api.setBrake(S.engineOn && (vs.brake > 0.05 || vs.handbrake));
+    if (api.setReverse) api.setReverse(vs.gear === -1);
+  }
+  function sound(dt) {
+    if (!audio) return;
+    if (S.engineOn && audio.engine) audio.engine.update(S.rpm, veh.state.load, dt);
+    if (audio.drive) {
+      // скольжение — максимум по колёсам на земле; покрытие — с любого стоящего колеса
+      let slip = 0, surf = -1;
+      const ws = veh.state.wheels;
+      for (let i = 0; i < 4; i++) {
+        if (!ws[i].onGround) continue;
+        if (ws[i].slip > slip) slip = ws[i].slip;
+        if (surf < 0) surf = ws[i].surface;
+      }
+      if (surf < 0) surf = ground.typeAt(veh.state.pos.x, veh.state.pos.z) | 0;
+      audio.drive.update(dt, { speed: S.speed, slip, surface: surf, airborne: veh.state.airborne });
+    }
     // сигнал — держим H, пищим с интервалом
     if (KEY('KeyH')) {
       S.hornT -= dt;
@@ -418,28 +537,87 @@ export function createDriving(ctx) {
         audio.blip(505, 0.2, 'square', 0.12);
       }
     } else S.hornT = 0;
+  }
+  // ================== ГЛАВНЫЙ ЦИКЛ ==================
+  function update(dt) {
+    if (!S.active || !veh) return;
+    dt = clamp(dt, 0.0001, 0.05);
+    S.time += dt;
+    S.hitCd = Math.max(0, S.hitCd - dt);
+    S.bumpCd = Math.max(0, S.bumpCd - dt);
 
+    mapInput(dt);
+    // фиксированный шаг 240 Гц; dt кадра клампим до 8 подшагов — спираль смерти невозможна
+    veh.advance(Math.min(dt, MAX_FRAME_DT));
+
+    // зеркало состояния симулятора (main.js каждый кадр читает rpm и engineOn)
+    const wasOn = S.engineOn;
+    S.engineOn = veh.engineOn;
+    if (S.cranking && S.engineOn) { S.cranking = false; finishEngineOn(); }
+    if (wasOn && !S.engineOn && !S.parked && !S.cranking) { S.stalled = true; onEngineDied(); }
+    S.rpm = veh.state.rpm;
+    S.gear = veh.state.gear;
+    S.stalled = veh.state.stalled;
+    S.speed = Math.abs(veh.state.speed);
+
+    syncGate();   // запасные ворота гаража (только без ctx.statics)
+    writePose();  // поза машины → car.group (интерполированная)
+    visuals(dt);
+    sound(dt);
+    if (music) {
+      music.update(dt);
+      music.setOutside(S.camMode !== 0);
+      if (S.camMode !== 0 && S.muHover) setHover(false);
+    }
     updateCamera(dt);
     updateHUD();
+  }
+
+  /** Ворота на запасном пути: фигура стоит, пока проём ниже 1.46 м */
+  function syncGate() {
+    if (!fbIndex || !gateShape) return;
+    const clearance = garage?.api?.clearance ?? (garage?.api?.doorT ?? 1) * GAR.gateH;
+    const need = clearance < GATE_OPEN_M;
+    if (need && !gateShape._keys) fbIndex.add(gateShape);
+    else if (!need && gateShape._keys) fbIndex.remove(gateShape);
   }
 
   // ================== ВХОД/ВЫХОД ==================
   function enter({ spec, rig: r } = {}) {
     if (S.active) return;
     S.active = true;
-    S.spec = spec || null;
+    S.spec = spec || DEFAULT_SPEC;
     S.rig = r || car;
     S.phase = 'fly'; S.flyT = 0;
+    // статический прогиб — та же формула, что в vehicle.js (для api.setTravel)
+    S.sag = (VEHICLE_TUNING.baseMassKg + (S.spec.massKg || 150)) * VEHICLE_TUNING.gravity
+      / 4 / VEHICLE_TUNING.springK;
     // стартуем из текущей позы машины (главный код уже поставил её в гараж)
     const g = S.rig.group;
-    S.x = g.position.x; S.z = g.position.z; S.heading = g.rotation.y;
-    S.vF = 0; S.vR = 0; S.steer = 0; S.rpm = 0; S.gear = 1; S.reverse = false;
-    S.engineOn = false; S.parked = false;
-    S.camMode = 0; S.camSnap = true; S.pitch = 0; S.roll = 0;
+    veh = createVehicle({
+      spec: S.spec,
+      ground,
+      world: statics,
+      onEvent: vehEvent,
+    });
+    veh.teleport(g.position.x, g.position.y, g.position.z, g.rotation.y);
+    S.veh = veh;
+    S.engineOn = false; S.cranking = false; S.stalled = false; S.parked = false;
+    S.rpm = 0; S.gear = 0; S.speed = 0;
+    S.camMode = 0; S.camSnap = true;
+    S.lookYaw = 0; S.lookPitch = 0; S.lookYawT = 0; S.lookPitchT = 0; S.lookDrag = false;
+    S.muHover = false; S.down = null;
     S.keys = Object.create(null);
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('blur', onBlur);
+    if (canvas) {
+      canvas.addEventListener('pointerdown', onPointerDown);
+      canvas.addEventListener('pointermove', onPointerMove);
+      canvas.addEventListener('wheel', onWheel);
+      canvas.addEventListener('contextmenu', onContextMenu);
+    }
+    window.addEventListener('pointerup', onPointerUp);
     buildHUD();
     setHint('Подходим к машине...');
   }
@@ -449,17 +627,39 @@ export function createDriving(ctx) {
     S.active = false;
     S.phase = 'off';
     setFov(garageFov);
+    S.cranking = false;
     S.engineOn = false;
-    audio.engine.stop();
+    if (veh) {
+      veh.engineStop();
+      veh.input.throttle = 0; veh.input.brake = 0; veh.input.steer = 0; veh.input.handbrake = false;
+    }
+    if (audio) {
+      audio.engine.stop();
+      if (audio.drive) audio.drive.stop();
+    }
+    if (music) {
+      music.power(false);
+      music.stop();
+    }
+    setHover(false);
     window.removeEventListener('keydown', onKeyDown);
     window.removeEventListener('keyup', onKeyUp);
     window.removeEventListener('blur', onBlur);
+    window.removeEventListener('pointerup', onPointerUp);
+    if (canvas) {
+      canvas.removeEventListener('pointerdown', onPointerDown);
+      canvas.removeEventListener('pointermove', onPointerMove);
+      canvas.removeEventListener('wheel', onWheel);
+      canvas.removeEventListener('contextmenu', onContextMenu);
+      canvas.style.cursor = '';
+    }
     removeHUD();
     const api = rig().api;
     if (api) {
-      api.setBrake(false); api.setReverse(false);
-      api.setSteer(0); api.setSteeringWheel(0);
-      try { api.setDoor('FL', 0); } catch (e) { /* заглушка без дверей */ }
+      api.setBrake?.(false); api.setReverse?.(false);
+      api.setSteer?.(0); api.setSteeringWheel?.(0);
+      if (api.setTravel) for (let i = 0; i < 4; i++) api.setTravel(i, 0);
+      try { api.setDoor?.('FL', 0); } catch (e) { /* заглушка без дверей */ }
     }
     // камера всё время была детью scene — просто перестаём её вести
     emit('engine-off');
