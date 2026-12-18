@@ -895,7 +895,8 @@ const SEASON_WINTER = {
       const y = snowArr[i3 + 1] - dt * (1.2 + 0.25 * Math.sin(ph * 5.7)); // падение ~1.2 м/с
       const z = snowArr[i3 + 2] + Math.cos(time * (0.4 + ph * 0.11) + ph * 7.0) * dt * 0.55;
       const dx = x - px, dz = z - pz;
-      if (y < 0.02 || dx * dx + dz * dz > SNOW_RADIUS * SNOW_RADIUS) {
+      // !(y >= 0.02) ловит и NaN: «испорченная» снежинка пересеивается, а не висит вечно
+      if (!(y >= 0.02) || !(dx * dx + dz * dz <= SNOW_RADIUS * SNOW_RADIUS)) {
         respawnFlake(i, px, pz, SNOW_TOP - 2 + Math.random() * 2);
       } else {
         snowArr[i3] = x; snowArr[i3 + 1] = y; snowArr[i3 + 2] = z;
