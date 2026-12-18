@@ -49,14 +49,14 @@ if (q.get('door')) api.setDoor(parseFloat(q.get('door')));
 if (q.get('lift')) api.setLift(parseFloat(q.get('lift')));
 
 api.update(30, 0); // мгновенно довести ворота/подъёмник
-world.update(0, 0, new THREE.Vector3(0, 0, 0));
+world.api.update(30, 0); // мгновенно довести ворота/подъёмник
 window.__test = { scene, camera, renderer, controls, world, api };
 window.__ready = true;
 
 function loop(t) {
   requestAnimationFrame(loop);
   api.update(Math.min(0.05, 1 / 60), t / 1000);
-  world.update(Math.min(0.05, 1 / 60), t / 1000, controls.target);
+  world.api.update(Math.min(0.05, 1 / 60), t / 1000, controls.target);
   controls.update();
   renderer.render(scene, camera);
 }

@@ -22,6 +22,7 @@ function flowTexture() {
  */
 export class Stream {
   constructor(scene, color = OIL_DARK) {
+    this.scene = scene;
     this.tex = flowTexture();
     this.mat = new THREE.MeshPhysicalMaterial({ color, roughness: 0.1, metalness: 0, map: this.tex, transparent: true, opacity: 0.96, side: THREE.DoubleSide, clearcoat: 1, clearcoatRoughness: 0.05, emissive: 0x120a02 });
     const geo = new THREE.CylinderGeometry(0.011, 0.015, 1, 10, 1, true);
@@ -48,6 +49,8 @@ export class Stream {
   }
   set thickness(t) { this.mesh.scale.x = this.mesh.scale.z = t; }
   get thickness() { return this.mesh.scale.x; }
+  /** цвет жидкости, hex-строка */
+  set color(hex) { this.mat.color.set(hex); }
   hide() { this.mesh.visible = false; this.rate = 0; }
   update(dt) {
     if (this.mesh.visible) this.tex.offset.y -= dt * 2.6;
@@ -67,6 +70,14 @@ export class Stream {
     }
   }
   get alive() { return this.mesh.visible || this.drops.some((d) => d.life > 0); }
+  /** убрать все меши из сцены и освободить ресурсы */
+  dispose() {
+    this.hide(); this.rate = 0;
+    [this.mesh, ...this.drops.map((d) => d.m)].forEach((m) => {
+      this.scene.remove(m);
+      m.geometry.dispose(); this.mat.dispose();
+    });
+  }
 }
 
 /* ============================ КАНИСТРА ============================ */

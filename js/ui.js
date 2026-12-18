@@ -1,7 +1,7 @@
 // js/ui.js — HUD, меню и оверлеи «Моё баварское лето»
 const $ = (id) => document.getElementById(id);
 const fmtTime = (t) => { const m = Math.floor(t / 60), s = Math.floor(t % 60); return String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0'); };
-const rub = (n) => `${(n / 1000).toFixed(0).replace(/\B(?=(\d{3})+(?!\d))/g, ' ')} тыс. ₽`;
+const rub = (n) => `${Math.round(n).toLocaleString('ru-RU')} ₽`;
 
 const CSS = `
 :root{--acc:#ff9d2e;--panel:rgba(14,16,20,.84);--line:rgba(255,255,255,.09);--blau:#2f74b9}
@@ -69,6 +69,9 @@ button.big[disabled]{opacity:.4;cursor:not-allowed;filter:none}
 .eng-s i{font-style:normal;font-weight:700;color:#fff;margin-right:4px}
 .eng-f{display:flex;justify-content:space-between;align-items:center;margin-top:8px}
 .eng-f .price{font-size:12.5px;color:#9fd39f}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
+.tab{cursor:pointer;border:1px solid var(--line);background:rgba(255,255,255,.04);color:#cfcac2;font-size:12.5px;padding:7px 14px;border-radius:9px;font-family:inherit}
+.tab.on{background:rgba(255,157,46,.18);border-color:rgba(255,157,46,.55);color:#fff}
 #swapNote{font-size:12.5px;opacity:.6;text-align:right}
 `;
 
@@ -78,7 +81,9 @@ const HTML = `
   <div class="panel" id="engineBadge"></div>
   <div class="panel" id="stepsWrap" style="display:none"><div class="cap">Чек-лист ТО</div><ol id="steps"></ol></div>
   <div class="panel" id="toolbar"><span id="clock" style="display:none">00:00</span>
-    <button id="btnSwap" class="tb" style="display:none">🔧 Свап двигателя</button>
+    <button id="btnOil" class="tb" style="display:none">🛢 Масло</button>
+    <button id="btnCool" class="tb" style="display:none">🧪 Антифриз</button>
+    <button id="btnSwap" class="tb" style="display:none">🛒 Магазин</button>
     <button id="btnDrive" class="tb" style="display:none">🚗 За руль</button>
     <button id="btnMute" class="tb">🔊</button></div>
   <div class="panel" id="gauge"><small id="gaugeLabel">Свежее масло</small><b id="gaugeVal"></b><div class="bar"><div class="fill" id="gaugeFill"></div></div></div>
@@ -92,7 +97,7 @@ const HTML = `
   <p id="startNote"></p><button class="big" id="startBtn">Открыть гараж</button></div></div>
 <div class="overlay" id="win" style="display:none"><div class="card"><h2>✅ Работа сдана!</h2><div class="stars" id="winStars"></div><p id="winText"></p>
   <button class="big" id="winDrive">🚗 За руль!</button><button class="big ghost" id="winStay">Остаться в гараже</button></div></div>
-<div class="overlay" id="swap" style="display:none"><div class="card wide"><h2>Свап двигателя</h2><p id="swapNote"></p><div id="swapList"></div>
+<div class="overlay" id="swap" style="display:none"><div class="card wide"><h2>Гаражный магазин</h2><div class="tabs" id="swapTabs"></div><p id="swapNote"></p><div id="swapList"></div>
   <button class="big ghost sm" id="swapClose">Закрыть</button></div></div>
 <div id="fade"></div>`;
 
@@ -107,9 +112,9 @@ export function createUI() {
   const el = {
     start: $('start'), startBtn: $('startBtn'), startNote: $('startNote'),
     win: $('win'), winStars: $('winStars'), winText: $('winText'), winDrive: $('winDrive'), winStay: $('winStay'),
-    swap: $('swap'), swapList: $('swapList'), swapClose: $('swapClose'), swapNote: $('swapNote'),
+    swap: $('swap'), swapList: $('swapList'), swapClose: $('swapClose'), swapNote: $('swapNote'), swapTabs: $('swapTabs'),
     engineBadge: $('engineBadge'), stepsWrap: $('stepsWrap'), steps: $('steps'),
-    clock: $('clock'), btnSwap: $('btnSwap'), btnDrive: $('btnDrive'), btnMute: $('btnMute'),
+    clock: $('clock'), btnSwap: $('btnSwap'), btnDrive: $('btnDrive'), btnMute: $('btnMute'), btnOil: $('btnOil'), btnCool: $('btnCool'),
     hint: $('hint'), toast: $('toast'), gauge: $('gauge'), gaugeLabel: $('gaugeLabel'), gaugeVal: $('gaugeVal'), gaugeFill: $('gaugeFill'),
     fade: $('fade'), crosshair: $('crosshair'),
   };
@@ -121,9 +126,10 @@ export function createUI() {
     hideStart() { el.start.style.display = 'none'; },
     onStart(fn) { el.startBtn.onclick = fn; },
     /* ---- экран «работа сдана» ---- */
-    showWin({ stars, time, engine, pay }) {
+    showWin({ stars, time, engine, pay, fluids }) {
       el.winStars.textContent = '★'.repeat(stars) + '☆'.repeat(3 - stars);
-      el.winText.textContent = `${engine}: масло заменено за ${fmtTime(time)}. ${pay ? `Клиент заплатил ${rub(pay)}.` : ''} Пора прокатиться — за воротами лето.`;
+      const spend = fluids ? ` Расходники: −${rub(fluids)}.` : '';
+      el.winText.textContent = `${engine}: работа выполнена за ${fmtTime(time)}. Заплатили ${rub(pay)}.${spend} За воротами ждёт дорога.`;
       el.win.style.display = 'flex';
     },
     hideWin() { el.win.style.display = 'none'; },
@@ -159,35 +165,46 @@ export function createUI() {
       el.gaugeVal.textContent = `${liters.toFixed(1)} / ${total.toFixed(1)} л`;
       el.gaugeFill.style.width = `${Math.min(100, (liters / total) * 100)}%`;
     },
-    /* ---- меню свапа ---- */
-    openSwap(engines, currentId, owned, onPick, busy, wallet = Infinity) {
-      el.swapList.innerHTML = '';
-      for (const e of engines) {
-        const row = document.createElement('div');
-        row.className = 'eng' + (e.id === currentId ? ' current' : '');
-        const has = owned.has(e.id);
-        const state = e.id === currentId ? 'установлен' : has ? 'в гараже' : rub(e.price);
-        row.innerHTML = `
-          <div class="eng-h"><b>${e.name}</b><span class="tag">${e.layout} · ${e.disp.toFixed(1)} л · ${e.year}</span></div>
-          <div class="eng-d">${e.desc}</div>
-          <div class="eng-s">
-            <span><i>${e.powerHp}</i>л.с.</span><span><i>${e.torqueNm}</i>Нм</span>
-            <span><i>${e.zeroTo100.toFixed(1)}</i>с 0–100</span><span><i>${e.topSpeedKmh}</i>км/ч</span>
-            <span><i>${e.oilLiters.toFixed(1)}</i>л масла</span>
-          </div>
-          <div class="eng-f"><span class="price">${state}</span></div>`;
-        if (e.id !== currentId && !busy) {
+    /* ---- магазин: вкладки-категории (двигатели, коробки, шины, расходники) ---- */
+    openStore({ wallet, busy, cats, installed, onPick }) {
+      let cur = 0;
+      const render = () => {
+        el.swapTabs.innerHTML = '';
+        cats.forEach((c, i) => {
           const b = document.createElement('button');
-          const afford = has || wallet >= e.price;
-          b.className = 'big sm' + (afford ? '' : ' ghost');
-          b.textContent = has ? 'Поставить' : afford ? 'Купить и свапнуть' : `Не хватает ${rub(e.price - wallet)}`;
-          b.disabled = !afford;
-          b.onclick = () => { ui.closeSwap(); onPick(e); };
-          row.querySelector('.eng-f').appendChild(b);
+          b.className = 'tab' + (i === cur ? ' on' : '');
+          b.textContent = c.name;
+          b.onclick = () => { cur = i; render(); };
+          el.swapTabs.appendChild(b);
+        });
+        const cat = cats[cur];
+        el.swapList.innerHTML = '';
+        for (const it of cat.items) {
+          const row = document.createElement('div');
+          row.className = 'eng' + (it.selected ? ' current' : '');
+          const state = it.selected ? (cat.selectable ? 'выбрано' : 'установлено')
+            : it.owned ? (cat.selectable ? 'куплено — можно выбрать' : 'в гараже')
+            : it.price > 0 ? rub(it.price) : 'бесплатно';
+          row.innerHTML = `
+            <div class="eng-h"><b>${it.name}</b><span class="tag">${it.tag || ''}</span></div>
+            <div class="eng-d">${it.desc || ''}</div>
+            <div class="eng-s">${(it.stats || []).map(([k, v]) => `<span><i>${v}</i>${k}</span>`).join('')}</div>
+            <div class="eng-f"><span class="price">${state}</span></div>`;
+          if (!it.selected && !busy) {
+            const b = document.createElement('button');
+            const afford = it.owned || it.price === 0 || wallet >= it.price;
+            b.className = 'big sm' + (afford ? '' : ' ghost');
+            b.textContent = it.owned ? (cat.selectable ? 'Выбрать' : 'Поставить') : afford ? 'Купить' : `Не хватает ${rub(it.price - wallet)}`;
+            b.disabled = !afford;
+            b.onclick = () => { ui.closeSwap(); onPick(cat.id, it); };
+            row.querySelector('.eng-f').appendChild(b);
+          }
+          el.swapList.appendChild(row);
         }
-        el.swapList.appendChild(row);
-      }
-      el.swapNote.textContent = (busy ? 'Сначала закончи текущую работу. ' : 'После свапа мотор сухой — придётся залить свежее масло. ') + `Кошелёк механика: ${rub(wallet)}`;
+        el.swapNote.textContent = (busy ? 'Сначала закончи текущую работу. ' : '')
+          + `Кошелёк: ${rub(wallet)} · выбрано — КПП: ${installed.boxName}, шины: ${installed.tireName}, масло: ${installed.oilName}, антифриз: ${installed.coolantName}`;
+      };
+      render();
       el.swap.style.display = 'flex';
     },
     closeSwap() { el.swap.style.display = 'none'; },
@@ -195,10 +212,21 @@ export function createUI() {
     get swapOpen() { return el.swap.style.display === 'flex'; },
     /* ---- кнопки ---- */
     onSwap(fn) { el.btnSwap.onclick = fn; },
+    onOil(fn) { el.btnOil.onclick = fn; },
+    onCool(fn) { el.btnCool.onclick = fn; },
     onDrive(fn) { el.btnDrive.onclick = fn; },
     onMute(fn) { el.btnMute.onclick = fn; },
     setMuted(m) { el.btnMute.textContent = m ? '🔇' : '🔊'; },
-    setGarageTools(show) { el.btnSwap.style.display = el.btnDrive.style.display = show ? 'inline-block' : 'none'; },
+    setGarageTools(show) {
+      for (const b of [el.btnSwap, el.btnOil, el.btnCool, el.btnDrive]) b.style.display = show ? 'inline-block' : 'none';
+    },
+    /** подсветить кнопки работ, пока механизм занят */
+    setJobsEnabled(on, reason) {
+      for (const b of [el.btnOil, el.btnCool]) {
+        b.classList.toggle('disabled', !on);
+        b.title = on ? '' : reason;
+      }
+    },
     setDriveReady(ready, reason) {
       el.btnDrive.classList.toggle('disabled', !ready);
       el.btnDrive.title = ready ? 'Сесть за руль' : reason;

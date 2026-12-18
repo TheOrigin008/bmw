@@ -1,6 +1,7 @@
 // js/world.js — летняя баварская глубинка за воротами гаража.
 // Небо-градиент с солнцем, солнечный свет с тенями, плоская зона ~1100×1100 м,
-// замкнутая дорожная петля ~2 км + подъездная от ворот гаража (x=3) на восток,
+// дорожная сеть ~4.1 км: петля ~1.8 км + западная петля, трасса-хорда 9 м,
+// перемычка и две соединительные + подъездная от ворот гаража (x=3) на восток,
 // лес инстансами, поля, озеро, деревня, часовня, подсолнухи, стога, заборы, столбы.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -146,12 +147,38 @@ export function createWorld(scene, renderer) {
   const drive = new THREE.CatmullRomCurve3(
     [[3.0, 0.35], [14, 0.5], [26, -0.2], [40, 0]].map(([x, z]) => V3(x, 0, z)),
   );
+  // западная петля — вторая «восьмёрка» сети
+  const loop2 = new THREE.CatmullRomCurve3([
+    [-40, 60], [-30, 170], [-90, 260], [-200, 250], [-260, 150], [-230, 45], [-120, 25],
+  ].map(([x, z]) => V3(x, 0, z)), true, 'catmullrom', 0.5);
+  // трасса-хорда: длинная дорога 9 м от южного стыка петли до западной петли
+  const highway = new THREE.CatmullRomCurve3([
+    [70, -150], [0, -200], [-90, -240], [-200, -280], [-290, -250], [-340, -140],
+    [-350, -20], [-360, 40], [-320, 130], [-260, 150],
+  ].map(([x, z]) => V3(x, 0, z)));
+  // перемычка петля↔петля и две короткие соединительные
+  const link = new THREE.CatmullRomCurve3(
+    [[90, 205], [30, 200], [-30, 170]].map(([x, z]) => V3(x, 0, z)));
+  const connA = new THREE.CatmullRomCurve3(
+    [[-40, 60], [-5, 78], [40, 82]].map(([x, z]) => V3(x, 0, z)));
+  const connB = new THREE.CatmullRomCurve3([
+    [-200, -280], [-140, -318], [-60, -330], [30, -325], [90, -310], [160, -270],
+  ].map(([x, z]) => V3(x, 0, z)));
   const LOOP_LEN = loop.getLength(), DRIVE_LEN = drive.getLength();
+  // уровни полотен разнесены на 8–22 мм, чтобы на примыканиях ленты не спорили по глубине
+  const newRoads = [
+    { c: loop2, w: 7, y: 0.03, n: 220 },
+    { c: highway, w: 9, y: 0.038, n: 300 },
+    { c: link, w: 7, y: 0.046, n: 60 },
+    { c: connA, w: 6, y: 0.054, n: 40 },
+    { c: connB, w: 6, y: 0.062, n: 130 },
+  ];
 
-  // выборки для быстрых проверок расстояния до дорог
+  // выборки для быстрых проверок расстояния до дорог (вся сеть)
   const roadSamples = [];
   loop.getSpacedPoints(650).forEach(p => roadSamples.push([p.x, p.z]));
   drive.getSpacedPoints(50).forEach(p => roadSamples.push([p.x, p.z]));
+  for (const rd of newRoads) rd.c.getSpacedPoints(rd.n).forEach(p => roadSamples.push([p.x, p.z]));
   function distRoad(x, z) {
     let d2 = 1e12;
     for (let i = 0; i < roadSamples.length; i++) {
@@ -231,6 +258,80 @@ export function createWorld(scene, renderer) {
   }
   W.add(mesh(dashes(loop, 0.03), markMat, 0, 0, 0, W, false));
   W.add(mesh(dashes(drive, 0.032), markMat, 0, 0, 0, W, false));
+  // новая сеть: тот же пирог — полотно, гравийные обочины, краевые, прерывистая осевая
+  for (const rd of newRoads) {
+    W.add(mesh(ribbon(rd.c, rd.w, rd.y, 6), roadMat, 0, 0, 0, W, false));
+    for (const s of [1, -1]) {
+      W.add(mesh(ribbon(rd.c, 1.3, rd.y - 0.008, 3, s * (rd.w / 2 + 1.15)), gravelMat, 0, 0, 0, W, false));
+      W.add(mesh(ribbon(rd.c, 0.13, rd.y + 0.01, 1, s * (rd.w / 2 - 0.35)), markMat, 0, 0, 0, W, false));
+    }
+    W.add(mesh(dashes(rd.c, rd.y + 0.01), markMat, 0, 0, 0, W, false));
+  }
+  // асфальтовые пятачки на примыканиях — одним merged mesh; прячут стык полотен
+  // и «разрывают» разметку, как на настоящем перекрёстке
+  {
+    const aprons = [];
+    const junc = [
+      [70, -150, 0.05], [90, 205, 0.058], [-30, 170, 0.058], [-40, 60, 0.066],
+      [40, 82, 0.066], [-260, 150, 0.05], [-200, -280, 0.074], [160, -270, 0.074],
+    ];
+    for (const [jx, jz, jy] of junc) {
+      const g = new THREE.CircleGeometry(7, 36);
+      g.rotateX(-Math.PI / 2);
+      const uv = g.attributes.uv;
+      for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 2.4, uv.getY(i) * 2.4);
+      g.translate(jx, jy, jz);
+      aprons.push(g);
+    }
+    W.add(mesh(mergeGeometries(aprons), roadMat, 0, 0, 0, W, false));
+  }
+  // отбойник на дугах трассы: сканируем кривизну, стойки + две балки по внешней стороне
+  {
+    const L = highway.getLength(), step = 4;
+    const n = Math.floor(L / step);
+    const crossAt = [];
+    for (let i = 0; i <= n; i++) {
+      const t = i / n;
+      const t0 = highway.getTangentAt(Math.max(0, t - 0.005)), t1 = highway.getTangentAt(Math.min(1, t + 0.005));
+      crossAt.push(t0.x * t1.z - t0.z * t1.x); // знак = сторона поворота
+    }
+    // участки «крутых» точек (радиус < ~180 м) с допуском разрыва в 2 точки, длина ≥ 6
+    const runs = [];
+    let start = -1, gap = 0;
+    for (let i = 0; i <= n + 1; i++) {
+      const on = i <= n && Math.abs(crossAt[i]) > 0.04;
+      if (on && start < 0) { start = i; gap = 0; }
+      else if (start >= 0 && !on) {
+        if (++gap > 2 || i > n) {
+          const end = Math.min(i - gap, n);
+          if (end - start >= 5) {
+            let side = 0;
+            for (let k = start; k <= end; k++) side += Math.sign(crossAt[k]);
+            runs.push([Math.max(0, start - 3), Math.min(n, end + 3), Math.sign(side)]);
+          }
+          start = -1; gap = 0;
+        }
+      }
+    }
+    for (const [i0, i1, side] of runs) {
+      const railM = mat('#9aa2a8', { roughness: 0.45, metalness: 0.55 });
+      const posts = [], beam = [];
+      for (let i = i0; i <= i1; i++) {
+        const t = i / n, p = highway.getPointAt(t), tan = highway.getTangentAt(t);
+        let nx = -tan.z, nz = tan.x; const l = Math.hypot(nx, nz) || 1; nx /= l; nz /= l;
+        const bx = p.x + nx * side * 5.6, bz = p.z + nz * side * 5.6;
+        const g = new THREE.CylinderGeometry(0.05, 0.06, 0.72, 6);
+        g.translate(bx, 0.36, bz);
+        posts.push(g);
+        beam.push(V3(bx, 0, bz));
+      }
+      W.add(mesh(mergeGeometries(posts), mat('#8a8f94', { roughness: 0.6, metalness: 0.4 }), 0, 0, 0, W));
+      for (const ry of [0.45, 0.66]) {
+        const c = new THREE.CatmullRomCurve3(beam.map(p => V3(p.x, ry, p.z)));
+        W.add(mesh(new THREE.TubeGeometry(c, beam.length * 2, 0.05, 5), railM, 0, 0, 0, W));
+      }
+    }
+  }
 
   /* ---------------- земля, холмы, поля, озеро ---------------- */
   const grassTex = canvasTex(256, 256, drawGrass);
@@ -238,13 +339,14 @@ export function createWorld(scene, renderer) {
   const ground = mesh(new THREE.PlaneGeometry(1100, 1100), mat('#ffffff', { map: grassTex, roughness: 1 }), 150, 0, 0, W, false);
   ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true;
 
-  const fieldRects = [];
+  const fieldRects = [], fieldVis = [];
   function addField(x, z, w, h, rot) {
     const tex = canvasTex(256, 256, drawWheat);
     tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(w / 7, h / 7); tex.anisotropy = Math.min(4, aniso);
     const f = mesh(new THREE.PlaneGeometry(w, h), mat('#ffffff', { map: tex, roughness: 1 }), x, 0.018, z, W, false);
     f.rotation.x = -Math.PI / 2; f.rotation.z = rot;
     fieldRects.push({ x, z, w: Math.max(w, h) * 0.75, h: Math.max(w, h) * 0.75, rot });
+    fieldVis.push([x, z, w, h]);
     // травяная кромка чуть выше — мягкий переход
     const rim = mesh(new THREE.PlaneGeometry(w + 2.4, h + 2.4), mat('#7fa04d', { roughness: 1 }), x, 0.014, z, W, false);
     rim.rotation.x = -Math.PI / 2; rim.rotation.z = rot; rim.castShadow = false;
@@ -267,15 +369,49 @@ export function createWorld(scene, renderer) {
     water.receiveShadow = true;
   }
 
-  // дальние пологие холмы
+  // дальние пологие холмы — не накрывают дороги, поля и озеро:
+  // отодвигаем от препятствий, при тесноте сжимаем, в крайнем случае пропускаем
   {
     const hills = [];
+    const obs = roadSamples.map(s => [s[0], s[1]]);
+    for (const [fx, fz, fw, fh] of fieldVis) {
+      const W2 = fw / 2 + 25, H2 = fh / 2 + 25;
+      for (let k = 0; k < 12; k++) {
+        const t = k / 12 * Math.PI * 2;
+        obs.push([fx + Math.cos(t) * W2, fz + Math.sin(t) * H2]);
+      }
+    }
+    for (let k = 0; k < 14; k++) {
+      const t = k / 14 * Math.PI * 2;
+      obs.push([LAKE.x + Math.cos(t) * LAKE.rx * 1.2, LAKE.z + Math.sin(t) * LAKE.rz * 1.2]);
+    }
     for (let i = 0; i < 15; i++) {
       const a = i / 15 * Math.PI * 2 + R(-0.18, 0.18), r = R(430, 520);
-      const x = 170 + Math.cos(a) * r, z = Math.sin(a) * r;
-      const sy = R(20, 42), sx = R(95, 170), sz = R(80, 150);
+      const cx0 = 170 + Math.cos(a) * r, cz0 = Math.sin(a) * r;
+      const sy = R(20, 42), sx0 = R(95, 170), sz0 = R(80, 150);
+      let scale = 1, ok = false, hx = cx0, hz = cz0;
+      for (let attempt = 0; attempt < 5 && !ok; attempt++) {
+        const sx = sx0 * scale, sz = sz0 * scale;
+        hx = cx0; hz = cz0;
+        for (let k = 0; k < 30; k++) {
+          let minv = 1e12, ox = 0, oz = 0;
+          for (const [oxp, ozp] of obs) {
+            const v = ((oxp - hx) / sx) ** 2 + ((ozp - hz) / sz) ** 2;
+            if (v < minv) { minv = v; ox = oxp; oz = ozp; }
+          }
+          if (minv >= 1.06) { ok = true; break; }
+          const l = Math.sqrt(minv) || 1e-4;
+          const ux = (hx - ox) / sx / l, uz = (hz - oz) / sz / l;
+          const dn = Math.sqrt(1.1) - l;
+          hx = clamp(hx + ux * dn * sx, -370, 670);
+          hz = clamp(hz + uz * dn * sz, -520, 530);
+        }
+        if (!ok) scale *= 0.8;
+      }
+      if (!ok) continue; // не влезает — холм не рисуем
       const gg = new THREE.SphereGeometry(1, 14, 10);
-      gg.scale(sx, sy, sz); gg.translate(x, -sy * 0.22, z);
+      gg.scale(sx0 * scale, sy * scale, sz0 * scale);
+      gg.translate(hx, -(sy * scale) * 0.22, hz);
       hills.push(gg);
     }
     const hillMesh = mesh(mergeGeometries(hills), mat('#79935a', { roughness: 1 }), 0, 0, 0, W, false);
@@ -390,6 +526,20 @@ export function createWorld(scene, renderer) {
     const lim = labelMesh('50', 0.5, 0.5, { bg: '#e8e8e2', color: '#b32017', size: 150, tw: 128, th: 128, rough: 0.45 });
     lim.rotation.y = -Math.PI / 2; lim.position.set(0.04, 2.3, 0); s2.add(lim);
     s2.rotation.y = -Math.PI / 2; // лицом к водителю, едущему от гаража
+    // указатели направления на новых примыканиях: синий щит на двух стойках
+    const poleM2 = mat('#9aa0a6', { roughness: 0.4, metalness: 0.6 });
+    function dirSign(text, x, z, ry) {
+      const g = group(x, 0, z, W);
+      g.rotation.y = ry;
+      for (const s of [-1, 1]) cyl(0.045, 0.05, 2.5, 8, poleM2, s * 0.85, 1.25, 0, g);
+      const shield = labelMesh(text, 2.1, 0.52, { bg: '#18488e', color: '#f2f4f8', size: 56, tw: 512, th: 128, rough: 0.5 });
+      shield.position.set(0, 2.3, 0);
+      g.add(shield);
+      return g;
+    }
+    dirSign('Ravensberg 2', 70, -160.5, -0.15);   // у южного стыка трассы, лицом к петле с севера
+    dirSign('Ravensberg', 94, 200.5, 0.81);       // у начала перемычки, лицом к петле с востока
+    dirSign('Ortsmitte 2', -260, 142.5, -1.89);   // у западного стыка трассы, лицом к трассе
   }
 
   /* ---------------- лес, кусты (InstancedMesh) ---------------- */

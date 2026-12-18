@@ -50,7 +50,7 @@ export function createDriving(ctx) {
     engineOn: false, parked: false,
     x: 0, z: 0, heading: 0,       // поза машины (пишется в car.group)
     vF: 0, vR: 0,                 // скорость в системе машины: вперёд/вбок, м/с
-    steer: 0, rpm: 0, gear: 1, reverse: false,
+    steer: 0, rpm: 0, gear: 1, reverse: false, shiftT: 0,
     throttle: 0, brakeIn: 0, load: 0, acc: 0,
     handbrake: false, lights: false,
     camMode: 0,          // 0 салон, 1 капот, 2 сзади
@@ -141,17 +141,22 @@ export function createDriving(ctx) {
     const brakePedal = (throttle && S.vF < -0.35) || (braking && S.vF > 0.35) ? 1 : 0;
     S.load = Math.max(fwdThrottle, revThrottle);
 
-    // -- коробка-автомат: вверх у отсечки, вниз ниже RPM_DOWN
+    // -- коробка: вверх у отсечки (автомат раньше), вниз по оборотам; на время переключения момент режется
     const gears = spec.gears;
+    const auto = !!spec._auto;
+    const upAt = spec.redline * (auto ? 0.92 : 0.97);
+    const downAt = auto ? RPM_DOWN + 400 : RPM_DOWN;
+    const shiftDur = auto ? 0.4 : 0.22;
     const aRatio = Math.abs(S.reverse ? gears[0] * 0.9 : gears[clamp(S.gear, 1, gears.length) - 1] * spec.finalDrive);
     const wheelRpm = spd / WHEEL_R * aRatio * 60 / (2 * Math.PI);
     if (!S.reverse) {
-      if (S.gear < gears.length && wheelRpm > spec.redline * 0.97) { S.gear++; audio.click(); }
-      else if (S.gear > 1 && wheelRpm < RPM_DOWN) { S.gear--; audio.click(); }
+      if (S.gear < gears.length && wheelRpm > upAt) { S.gear++; S.shiftT = shiftDur; audio.click(); }
+      else if (S.gear > 1 && wheelRpm < downAt) { S.gear--; S.shiftT = shiftDur; audio.click(); }
     }
+    if (S.shiftT > 0) S.shiftT = Math.max(0, S.shiftT - dt);
 
-    // -- обороты: от колёс, на малом ходу — «сцепление» (свободное ревение)
-    const freeRev = S.load && spd < 2 ? lerp(spec.idle, spec.idle + 2600, S.load) : 0;
+    // -- обороты: от колёс, на малом ходу — «сцепление» (свободное ревение; у автомата скромнее)
+    const freeRev = S.load && spd < 2 ? lerp(spec.idle, spec.idle + (auto ? 1300 : 2600), S.load) : 0;
     const rpmTarget = clamp(Math.max(spec.idle, wheelRpm, freeRev), spec.idle, spec.redline + 300);
     S.rpm = lerp(S.rpm, rpmTarget, 1 - Math.exp(-dt * 7));
 
@@ -161,7 +166,10 @@ export function createDriving(ctx) {
     let F = 0;
     if (S.load) {
       F = (revThrottle ? -1 : 1) * T * aRatio * 0.85 / WHEEL_R;
-      F = clamp(F, -spec.massKg * TRACTION, spec.massKg * TRACTION); // сцепление
+      if (auto) F *= lerp(1.9, 1, smoothstep(spd / 2.6));            // гидротрансформатор: тягa с низов
+      F *= S.shiftT > 0 ? (auto ? smoothstep(1 - S.shiftT / shiftDur) : 0) : 1;  // переключение
+      const tract = spec.massKg * TRACTION * (spec._tireGrip ?? 1);  // сцепление зависит от шин
+      F = clamp(F, -tract, tract);
     }
     // -- сопротивления: воздух 0.5·ρ·CdA·v², качение 0.015·m·g
     const drag = 0.5 * 1.2 * 0.66 * S.vF * S.vF;
@@ -185,8 +193,8 @@ export function createDriving(ctx) {
     const nF = S.vF * cd + S.vR * sd;
     const nR = S.vF * sd + S.vR * cd;
     S.vF = nF; S.vR = nR;
-    // боковое сцепление: ручник сильно рыхлит зад → занос
-    const grip = S.handbrake ? 2.0 : 7.5;
+    // боковое сцепление: ручник сильно рыхлит зад → занос; шины задают предел
+    const grip = (S.handbrake ? 2.0 : 7.5) * (spec._tireGrip ?? 1);
     S.vR *= Math.exp(-grip * dt);
 
     // -- позиция: вперёд (cos, −sin), вбок — право (sin, cos)
@@ -433,7 +441,7 @@ export function createDriving(ctx) {
     // стартуем из текущей позы машины (главный код уже поставил её в гараж)
     const g = S.rig.group;
     S.x = g.position.x; S.z = g.position.z; S.heading = g.rotation.y;
-    S.vF = 0; S.vR = 0; S.steer = 0; S.rpm = 0; S.gear = 1; S.reverse = false;
+    S.vF = 0; S.vR = 0; S.steer = 0; S.rpm = 0; S.gear = 1; S.reverse = false; S.shiftT = 0;
     S.engineOn = false; S.parked = false;
     S.camMode = 0; S.camSnap = true; S.pitch = 0; S.roll = 0;
     S.keys = Object.create(null);

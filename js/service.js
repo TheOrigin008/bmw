@@ -1,10 +1,12 @@
-// js/service.js — сценарий замены масла, свап двигателя и всё, что с этим связано
+// js/service.js — сценарий замены масла и антифриза, свап двигателя и всё, что с этим связано
 import * as THREE from 'three';
-import { lerp, easeInOut, easeOut } from './util.js';
-import { Stream, OIL_FRESH, makeCanister, makePan, makeCart, makeLiftPost, makeHoist, makePallet } from './props.js';
+import { lerp, easeInOut, easeOut, mat, group, cyl, box } from './util.js';
+import { Stream, OIL_DARK, makeCanister, makePan, makeCart, makeLiftPost, makeHoist, makePallet } from './props.js';
+import { OILS, COOLANTS, COOLANT_LITERS } from './shop.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const DRAIN_MS = 7000;        // сколько сливается старое масло
+const COOL_DRAIN_MS = 6000;   // сколько сливается старый антифриз
 const POUR_RATE = 1.7;        // литров в секунду при заливке
 const LIFT_H = 1.25;          // высота подъёма
 const fmt = (t) => `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
@@ -30,6 +32,7 @@ export function createService(ctx) {
   const { scene, car, garage, ui, audio, camera } = ctx;
   const onCamera = ctx.onCamera || (() => {});
   const onDone = ctx.onDone || (() => {});
+  const shopNow = ctx.shop || (() => ({}));
   const tw = tweens();
 
   /* ============================ РАССТАНОВКА ============================ */
@@ -43,7 +46,7 @@ export function createService(ctx) {
   const post = makeLiftPost(); post.position.copy(POST); root.add(post);
   const hoist = makeHoist(scene);
   const pallets = PALLET_Z.map((z) => { const p = makePallet(); p.position.set(hoist.x, 0, z); p.visible = false; scene.add(p); return p; });
-  const drainStream = new Stream(scene), pourStream = new Stream(scene, OIL_FRESH);
+  const drainStream = new Stream(scene), pourStream = new Stream(scene), coolStream = new Stream(scene);
   const cartTop = (dx = 0, dz = 0) => cart.localToWorld(cart.userData.top.clone().add(V(dx, 0, dz)));
   const shelfPos = (i) => cart.localToWorld(V(-0.17 + i * 0.36, 0.24, 0));
   const anchor = (parent, x, y, z) => { const o = new THREE.Object3D(); o.position.set(x, y, z); parent.add(o); return o; };
@@ -73,6 +76,11 @@ export function createService(ctx) {
   const marker = new THREE.Group(); marker.renderOrder = 999; marker.visible = false; scene.add(marker);
   marker.add(new THREE.Mesh(new THREE.TorusGeometry(0.055, 0.007, 8, 40), markerMat));
   const dot = new THREE.Mesh(new THREE.SphereGeometry(0.011, 10, 8), markerMat); dot.position.y = 0.11; marker.add(dot);
+  // сам маркер — зона клика: деталь может лежать в ёмкости или за стенкой, а клик по маркеру всегда доходит
+  const markerHit = new THREE.Mesh(new THREE.CircleGeometry(0.13, 24), proxyMat);
+  markerHit.visible = false; marker.add(markerHit);
+  const curPick = { action: 'current', hit: markerHit, meshes: [], focus: null, enabled: () => !!hl && !S.busy && S.active };
+  picks.push(curPick);
 
   // капот
   const hoodHit = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.14, 1.5), proxyMat);
@@ -86,11 +94,37 @@ export function createService(ctx) {
   // канистра — какая именно, меняется по ходу заливки
   const canPick = { action: 'canister', hit: null, meshes: [], focus: null, enabled: () => !!canPick.hit, max: 0.7 };
   picks.push(canPick);
+  // канистра антифриза
+  const coolPick = { action: 'coolant', hit: null, meshes: [], focus: null, enabled: () => !!coolPick.hit, max: 0.7 };
+  picks.push(coolPick);
 
-  /** первый кликабельный объект под курсором */
+  /* ---------- детали радиатора (принадлежат машине, не двигателю) ---------- */
+  const radTop = car.bay.radiatorPorts.top.clone(), radBot = car.bay.radiatorPorts.bottom.clone();
+  const radCap = group(radTop.x, radTop.y + 0.017, radTop.z, car.group);
+  cyl(0.046, 0.05, 0.03, 16, mat('#d9dde2', { roughness: 0.3, metalness: 0.7 }), 0, 0, 0, radCap);
+  cyl(0.05, 0.05, 0.008, 16, mat('#eef1f4', { roughness: 0.25, metalness: 0.8 }), 0, 0.019, 0, radCap);
+  const radHole = cyl(0.043, 0.043, 0.012, 14, mat('#111417'), radTop.x, radTop.y + 0.004, radTop.z, car.group);
+  radHole.visible = false;
+  const radDrain = group(radBot.x, radBot.y - 0.024, radBot.z, car.group);
+  cyl(0.017, 0.014, 0.03, 6, mat('#c8a83c', { roughness: 0.4, metalness: 0.6 }), 0, 0, 0, radDrain);
+  box(0.052, 0.008, 0.014, mat('#c8a83c', { roughness: 0.4, metalness: 0.6 }), 0, 0.012, 0, radDrain);
+  addPick('radCap', proxy(radCap, 0.085), { meshes: meshesOf(radCap), focus: radCap, enabled: () => radCap.visible });
+  addPick('radDrain', proxy(radDrain, 0.06), { meshes: meshesOf(radDrain), focus: radDrain, enabled: () => radDrain.visible });
+  const homeRad = { capPos: radCap.position.clone(), capQ: radCap.quaternion.clone(), drainPos: radDrain.position.clone(), drainQ: radDrain.quaternion.clone() };
+  const radTopWorld = () => car.group.localToWorld(radTop.clone());
+  const radBotWorld = () => car.group.localToWorld(V(radBot.x, radBot.y - 0.03, radBot.z));
+
+  /** первый кликабельный объект под курсором; клик по маркеру текущей цели — приоритетный */
   function pick(raycaster) {
     const list = picks.filter((p) => p.enabled());
     const hits = raycaster.intersectObjects(list.map((p) => p.hit), true);
+    for (const h of hits) {
+      let o = h.object;
+      while (o) {
+        if (o === markerHit) return curPick;
+        o = o.parent;
+      }
+    }
     for (const h of hits) {
       let o = h.object;
       while (o) { const p = list.find((q) => q.hit === o); if (p) return p; o = o.parent; }
@@ -99,58 +133,96 @@ export function createService(ctx) {
   }
   function click(p) {
     if (!S.active || S.busy || S.idx < 0) return false;
-    const want = stepDefs[S.idx][2] ? stepDefs[S.idx][2]() : null;
+    if (p.action === 'current') { run(); return true; }     // клик по маркеру = клик по подсвеченной цели
+    const want = S.steps[S.idx][2] ? S.steps[S.idx][2]() : null;
     if (!want || p.action !== want.action) { ui.toast(WRONG[wrongIdx++ % WRONG.length]); audio.blip(220, 0.06, 'square', 0.1); return false; }
     run(); return true;
   }
 
   /* ============================ СОСТОЯНИЕ ============================ */
   const S = { active: false, idx: -1, busy: false, gen: 0, rig: null, oil: 0, full: false, done: false, t0: 0, elapsed: 0,
-    draining: false, drainT0: 0, pouring: false, canIdx: 0, waitLift: null, hoodT: 0 };
-  let home = {}, cans = [], stored = [], storedCount = 0, flowDrain = null, flowPour = null, hoistOn = null;
+    draining: false, drainT0: 0, pouring: false, canIdx: 0, waitLift: null, hoodT: 0,
+    cool: 0, coolCanIdx: 0, coolFull: false, coolDraining: false, coolDrainT0: 0, fluids: 0, job: null, steps: null };
+  let home = {}, cans = [], coolCans = [], stored = [], storedCount = 0, flowDrain = null, flowPour = null, hoistOn = null;
   const parts = () => S.rig.parts;
   const rigGroup = () => S.rig.group;
   const world = (local) => rigGroup().localToWorld(local.clone());
   const fillerWorld = () => world(home.cap);
   const plugWorld = () => world(V(home.plug.x, home.plug.y - 0.02, home.plug.z));
-  const curId = () => (S.idx >= 0 && S.idx < stepDefs.length ? stepDefs[S.idx][0] : '');
-  const cumCapacity = (i) => cans.slice(0, i + 1).reduce((a, c) => a + c.userData.liters, 0);
+  const curId = () => (S.idx >= 0 && S.steps && S.idx < S.steps.length ? S.steps[S.idx][0] : '');
+  const cumCapacity = (list, i) => list.slice(0, i + 1).reduce((a, c) => a + c.userData.liters, 0);
   const byAction = (a) => picks.find((p) => p.action === a);
 
-  const stepDefs = [
-    ['hood_open', 'Открой капот', () => byAction('hood')],
-    ['cap_off', 'Открути крышку маслозаливной горловины', () => byAction('oilCap')],
-    ['lift', 'Подними машину на подъёмнике', () => byAction('liftUp')],
-    ['pan', 'Подставь ёмкость под сливную пробку', () => byAction('pan')],
-    ['drain', 'Открути сливную пробку', () => byAction('drainPlug')],
-    ['wait', 'Жди, пока старое масло стечёт', () => null],
-    ['filter_off', 'Сними старый масляный фильтр', () => byAction('oilFilter')],
-    ['filter_on', 'Возьми новый фильтр с тележки', () => byAction('newFilter')],
-    ['bolt_on', 'Верни сливную пробку на место', () => byAction('drainPlug')],
-    ['pan_away', 'Убери ёмкость с отработкой', () => byAction('pan')],
-    ['lower', 'Опусти машину', () => byAction('liftDown')],
-    ['take_can', 'Возьми канистру со свежим маслом', () => canPick],
-    ['pour', 'Зажми и держи ЛКМ на канистре — лей', () => canPick],
-    ['stick', 'Проверь уровень масла щупом', () => byAction('dipstick')],
-    ['cap_on', 'Закрути крышку обратно', () => byAction('oilCap')],
-    ['hood_close', 'Закрой капот — работа сдана', () => byAction('hood')],
-  ];
+  /** состав работы: kind — 'oil' (ТО масла) или 'cool' (замена антифриза) */
+  function buildSteps(job) {
+    const hoodOpen = ['hood_open', 'Открой капот', () => byAction('hood')];
+    const hoodClose = ['hood_close', 'Закрой капот — работа сдана', () => byAction('hood')];
+    if (job.kind === 'cool') {
+      return [hoodOpen,
+        ['rad_cap_off', 'Открути крышку радиатора', () => byAction('radCap')],
+        ['pan2', 'Подставь ёмкость под краник радиатора', () => byAction('pan')],
+        ['cool_drain', 'Открой сливной краник радиатора', () => byAction('radDrain')],
+        ['cool_wait', 'Жди, пока старый антифриз стечёт', () => null],
+        ['cool_close', 'Закрой краник на место', () => byAction('radDrain')],
+        ['cool_take', 'Возьми канистру с антифризом', () => coolPick],
+        ['cool_pour', 'Зажми и держи ЛКМ — лей антифриз в радиатор', () => coolPick],
+        ['rad_cap_on', 'Закрути крышку радиатора', () => byAction('radCap')],
+        hoodClose];
+    }
+    return [hoodOpen,
+      ['cap_off', 'Открути крышку маслозаливной горловины', () => byAction('oilCap')],
+      ['lift', 'Подними машину на подъёмнике', () => byAction('liftUp')],
+      ['pan', 'Подставь ёмкость под сливную пробку', () => byAction('pan')],
+      ['drain', 'Открути сливную пробку', () => byAction('drainPlug')],
+      ['wait', 'Жди, пока старое масло стечёт', () => null],
+      ['filter_off', 'Сними старый масляный фильтр', () => byAction('oilFilter')],
+      ['filter_on', 'Возьми новый фильтр с тележки', () => byAction('newFilter')],
+      ['bolt_on', 'Верни сливную пробку на место', () => byAction('drainPlug')],
+      ['pan_away', 'Убери ёмкость с отработкой', () => byAction('pan')],
+      ['lower', 'Опусти машину', () => byAction('liftDown')],
+      ['take_can', 'Возьми канистру со свежим маслом', () => canPick],
+      ['pour', 'Зажми и держи ЛКМ на канистре — лей', () => canPick],
+      ['stick', 'Проверь уровень масла щупом', () => byAction('dipstick')],
+      ['cap_on', 'Закрути крышку обратно', () => byAction('oilCap')],
+      hoodClose];
+  }
 
   /* ============================ РАСХОДНИКИ ПОД ДВИГАТЕЛЬ ============================ */
   function disposeGroup(g) { g.traverse((o) => { if (o.isMesh) { o.geometry.dispose(); (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => m.dispose()); } }); }
   function buildConsumables(spec) {
     cans.forEach((c) => { root.remove(c); disposeGroup(c); });
     cans = [];
+    const oil = S.job && S.job.oil;
     let left = spec.oilLiters;
-    while (left > 0.05) { const l = Math.min(5, left); left -= l; const c = makeCanister(l); root.add(c); cans.push(c); }
+    while (left > 0.05) {
+      const l = Math.min(5, left); left -= l;
+      const c = oil ? makeCanister(l, { brand: oil.brand, label: oil.label, color: oil.color }) : makeCanister(l);
+      root.add(c); cans.push(c);
+    }
     S.canIdx = 0; refreshCanPick();
     cans.forEach((_, i) => putCanOnShelf(i));
+  }
+  /** одна канистра антифриза на всю систему охлаждения */
+  function buildCoolCans() {
+    coolCans.forEach((c) => { root.remove(c); disposeGroup(c); });
+    coolCans = [];
+    const cl = S.job && S.job.coolant;
+    const c = makeCanister(COOLANT_LITERS, { brand: cl ? cl.brand : 'COOLANT', label: cl ? cl.label : 'G12', color: cl ? cl.color : '#c0281f' });
+    root.add(c); coolCans.push(c);
+    S.coolCanIdx = 0; refreshCoolPick();
+    coolCans[0].position.copy(cartTop(0, -0.14)); coolCans[0].rotation.set(0, Math.PI / 2, 0);
   }
   function refreshCanPick() {
     if (canPick.save) canPick.mats.forEach((m, i) => { m.emissive.copy(canPick.save[i][0]); m.emissiveIntensity = canPick.save[i][1]; });
     const c = cans[S.canIdx];
     canPick.hit = c || null; canPick.meshes = c ? meshesOf(c) : []; canPick.focus = c ? anchor(c, 0, c.userData.height * 0.55, 0) : null;
     armPick(canPick);
+  }
+  function refreshCoolPick() {
+    if (coolPick.save) coolPick.mats.forEach((m, i) => { m.emissive.copy(coolPick.save[i][0]); m.emissiveIntensity = coolPick.save[i][1]; });
+    const c = coolCans[S.coolCanIdx];
+    coolPick.hit = c || null; coolPick.meshes = c ? meshesOf(c) : []; coolPick.focus = c ? anchor(c, 0, c.userData.height * 0.55, 0) : null;
+    armPick(coolPick);
   }
   function putCanOnShelf(i) {
     const c = cans[i];
@@ -207,6 +279,11 @@ export function createService(ctx) {
       case 'take_can': return { pos: CART.clone().add(V(2.0, 1.55, -1.2)), tgt: CART.clone().add(V(0, 0.5, 0)) };
       case 'pour': { const f = fillerWorld(); return { pos: f.clone().add(V(1.2, 1.05, 1.7)), tgt: f.clone().add(V(0.15, 0.05, 0)) }; }
       case 'stick': { const d = wp(parts().dipstick); return { pos: d.clone().add(V(0.9, 1.0, -1.2)), tgt: d }; }
+      case 'rad_cap_off': case 'rad_cap_on': { const r = radTopWorld(); return { pos: r.clone().add(V(0.75, 0.75, 0.95)), tgt: r }; }
+      case 'pan2': { const b = radBotWorld(); return { pos: V(b.x, 0, b.z).add(V(-1.1, 1.3, -1.9)), tgt: V(b.x, 0.1, b.z) }; }
+      case 'cool_drain': case 'cool_wait': case 'cool_close': { const b = radBotWorld(); return { pos: b.clone().add(V(0.85, -0.3, 1.25)), tgt: b.clone().add(V(0, -0.25, 0)) }; }
+      case 'cool_take': return { pos: CART.clone().add(V(1.7, 1.5, -1.1)), tgt: cartTop(0, -0.14) };
+      case 'cool_pour': { const r = radTopWorld(); return { pos: r.clone().add(V(1.1, 1.0, 1.5)), tgt: r.clone().add(V(0.1, 0.05, 0)) }; }
       default: return null;
     }
   }
@@ -221,46 +298,66 @@ export function createService(ctx) {
     }, onDone, ease);
   }
   /** поза канистры над горловиной: наклонена горловиной вниз, носик чуть выше отверстия */
-  function canPoseAboveFiller(can) {
+  function poseAbove(can, target) {
     can.rotation.set(0, 0, 2.25);
-    const f = fillerWorld();
+    const f = target;
     can.position.copy(f).add(V(0.30, 0.46, 0.02));
     can.updateMatrixWorld(true);
     const spout = can.userData.spout.getWorldPosition(new THREE.Vector3());
     can.position.add(f.clone().add(V(0.015, 0.11, 0)).sub(spout));
     can.updateMatrixWorld(true);
   }
+  const canPoseAboveFiller = (can) => poseAbove(can, fillerWorld());
 
   /* ============================ ХОД СЦЕНАРИЯ ============================ */
   function setStep(i, keepCamera = false) {
     S.idx = i; S.busy = false;
-    const [id, text, pickFn] = stepDefs[i];
-    ui.setSteps(stepDefs.map((s) => s[1]), i);
-    ui.hint(`Шаг ${i + 1}/${stepDefs.length}: <b>${text}</b>`);
+    const [id, text, pickFn] = S.steps[i];
+    ui.setSteps(S.steps.map((s) => s[1]), i);
+    ui.hint(`Шаг ${i + 1}/${S.steps.length}: <b>${text}</b>`);
     setHighlight(pickFn ? pickFn() : null);
-    ui.gauge(id === 'pour', S.oil, S.rig.spec.oilLiters);
+    if (id === 'pour') ui.gauge(true, S.oil, S.rig.spec.oilLiters);
+    else if (id === 'cool_pour') ui.gauge(true, S.cool, COOLANT_LITERS, 'Антифриз');
+    else ui.gauge(false);
     const pose = poseFor(id);
     if (pose && !keepCamera) onCamera(pose.pos, pose.tgt);
     if (id === 'filter_on') { const nf = detach(parts().newFilter); nf.visible = true; nf.position.copy(cartTop(0.18, 0.05)); nf.rotation.set(0, 0, 0); }
     if (id === 'take_can') { putCanOnShelf(S.canIdx); refreshCanPick(); }
+    if (id === 'cool_take') { coolCans[0].position.copy(cartTop(0, -0.14)); coolCans[0].rotation.set(0, Math.PI / 2, 0); refreshCoolPick(); }
   }
-  const next = () => (S.idx + 1 < stepDefs.length ? setStep(S.idx + 1) : finish());
+  const next = () => (S.idx + 1 < S.steps.length ? setStep(S.idx + 1) : finish());
   const setHood = (t) => { S.hoodT = t; car.api.setHood(t); };
 
-  function start(from = 0) {
+  function start(from = 0, kind = 'oil') {
     cancel();
+    const sh = shopNow();
+    S.job = { kind, oil: sh.oil || OILS[1], coolant: sh.coolant || COOLANTS[2] };
+    S.steps = buildSteps(S.job);
     S.active = true; S.done = false; S.oil = 0; S.full = false; S.t0 = performance.now(); S.elapsed = 0;
-    resetEngineParts(); buildConsumables(S.rig.spec);
-    pan.position.copy(PAN_HOME); pan.userData.pool.scale.set(0.001, 0.001, 1);    ui.showSteps(true); ui.showClock(true); ui.hideWin();
+    S.cool = 0; S.coolFull = false; S.coolDraining = false; S.fluids = 0;
+    pourStream.color = S.job.oil.color;
+    coolStream.color = S.job.coolant.color;
+    resetEngineParts(); resetRadParts();
+    buildConsumables(S.rig.spec); buildCoolCans();
+    pan.position.copy(PAN_HOME); pan.userData.pool.scale.set(0.001, 0.001, 1);
+    ui.showSteps(true); ui.showClock(true); ui.hideWin();
     if (from === 0) setHood(0);
     setStep(from);
   }
   /** прервать всё, что крутится (свап посреди ТО, выход в меню) */
   function cancel() {
-    S.gen++; tw.clear(); S.busy = false; S.pouring = false; S.draining = false; S.waitLift = null; hoistOn = null;
-    drainStream.hide(); pourStream.hide();
+    S.gen++; tw.clear(); S.busy = false; S.pouring = false; S.draining = false; S.coolDraining = false; S.waitLift = null; hoistOn = null;
+    drainStream.hide(); pourStream.hide(); coolStream.hide();
     if (flowDrain) flowDrain.stop(); if (flowPour) flowPour.stop(); flowDrain = flowPour = null;
     setHighlight(null); S.active = false; ui.gauge(false);
+  }
+  /** радиаторные детали «как с завода» */
+  function resetRadParts() {
+    for (const [obj, pos, q] of [[radCap, homeRad.capPos, homeRad.capQ], [radDrain, homeRad.drainPos, homeRad.drainQ]]) {
+      if (obj.parent !== car.group) car.group.attach(obj);
+      obj.position.copy(pos); obj.quaternion.copy(q); obj.visible = true; obj.scale.setScalar(1);
+    }
+    radHole.visible = false;
   }
 
   function run() {
@@ -413,21 +510,110 @@ export function createService(ctx) {
         }), new THREE.Quaternion());
         break;
       }
+
+      /* ---------- антифриз ---------- */
+      case 'rad_cap_off': {
+        audio.ratchet(0.5);
+        const cap = radCap;
+        const top = cartTop(0.24, -0.14).add(V(0, 0.017, 0));
+        tw.add(0.55, (k) => { cap.rotation.y = k * 10; cap.position.y = homeRad.capPos.y + k * 0.02; }, ok(() => {
+          radHole.visible = true;
+          detach(cap);
+          fly(cap, top, 0.9, 0.4, ok(() => { ui.toast('Система охлаждения открыта — без крышки антифриз зальётся до горла'); next(); }), new THREE.Quaternion());
+        }));
+        break;
+      }
+
+      case 'rad_cap_on': {
+        const cap = radCap, r = radTopWorld();
+        fly(cap, r.clone().add(V(0, 0.05, 0)), 0.9, 0.4, ok(() => {
+          car.group.attach(cap); cap.position.copy(homeRad.capPos); cap.quaternion.copy(homeRad.capQ);
+          const ry = cap.rotation.y;
+          audio.ratchet(0.5);
+          tw.add(0.55, (k) => { cap.rotation.y = ry + k * 10; cap.position.y = homeRad.capPos.y + 0.015 * (1 - k); },
+            ok(() => { radHole.visible = false; audio.ding(); ui.toast('Радиатор закрыт — работа завершена'); next(); }));
+        }), new THREE.Quaternion());
+        break;
+      }
+
+      case 'pan2': {
+        audio.clunk();
+        const b = radBotWorld(), to = V(b.x, 0, b.z), from = pan.position.clone();
+        tw.add(1.1, (k) => pan.position.lerpVectors(from, to, k), ok(() => next()));
+        break;
+      }
+
+      case 'cool_drain': {
+        audio.ratchet(0.5);
+        const pc = radDrain, ry = pc.rotation.y;
+        tw.add(0.55, (k) => { pc.rotation.y = ry + k * 10; pc.position.y = homeRad.drainPos.y - k * 0.03; }, ok(() => {
+          detach(pc);                                   // остаётся видимым — лежит в ёмкости, шаг «закрой краник» вернёт его
+          const from = pc.position.clone();
+          const land = pan.position.clone().add(V(-0.08, 0.035, -0.05));
+          tw.add(0.4, (k) => pc.position.lerpVectors(from, land, k), ok(() => pc.rotation.set(0, 0, Math.PI / 2)), easeOut);
+          coolStream.set(radBotWorld(), pan.position.clone().add(V(0, pan.userData.surfaceY, 0)), 0.9);
+          coolStream.rate = 45;
+          flowDrain = audio.flow('drain');
+          S.coolDrainT0 = performance.now(); S.coolDraining = true;
+          next();
+        }));
+        break;
+      }
+
+      case 'cool_close': {
+        const pc = radDrain;
+        fly(pc, radBotWorld(), 0.7, 0.2, ok(() => {
+          car.group.attach(pc); pc.position.copy(homeRad.drainPos); pc.quaternion.copy(homeRad.drainQ);
+          const ry = pc.rotation.y;
+          audio.ratchet(0.5);
+          tw.add(0.55, (k) => { pc.rotation.y = ry + k * 10; pc.position.y = homeRad.drainPos.y - 0.02 * (1 - k); },
+            ok(() => { audio.ding(); ui.toast('Краник закрыт — заливаем свежий антифриз'); next(); }));
+        }), null, easeOut);
+        break;
+      }
+
+      case 'cool_take': {
+        const can = coolCans[S.coolCanIdx];
+        poseAbove(can, radTopWorld());
+        const to = can.position.clone(), q1 = can.quaternion.clone();
+        can.position.copy(cartTop(0, -0.14)); can.rotation.set(0, Math.PI / 2, 0);
+        audio.click();
+        fly(can, to, 1.2, 0.45, ok(() => { can.userData.baseY = can.position.y; ui.toast('Держи ЛКМ — антифриз идёт в радиатор'); next(); }), q1);
+        break;
+      }
+
+      case 'cool_pour':
+        ui.toast('Зажми и удерживай левую кнопку мыши на канистре');
+        S.busy = false;
+        break;
     }
+  }
+
+  function endCoolDrain() {
+    S.coolDraining = false;
+    coolStream.hide();
+    if (flowDrain) flowDrain.stop(); flowDrain = null;
+    audio.ding();
+    ui.toast('Старый антифриз в ёмкости — закрой краник');
+    next();
   }
 
   function endDrain() {
     S.draining = false;
     drainStream.hide();
     if (flowDrain) flowDrain.stop(); flowDrain = null;
+    S.rig.oilFilled = false;                              // масло слито — пока не зальём, ехать нельзя
     audio.ding();
     ui.toast(`${S.rig.spec.oilLiters.toFixed(1)} л отработки в ёмкости — теперь фильтр`);
     next();
   }
 
-  /* заливка: удержание ЛКМ */
+  /* заливка: удержание ЛКМ; kind — 'oil' или 'cool' */
   function press() {
-    if (curId() !== 'pour' || S.busy || S.full) return false;
+    const id = curId();
+    if ((id !== 'pour' && id !== 'cool_pour') || S.busy) return false;
+    if (id === 'pour' && S.full) return false;
+    if (id === 'cool_pour' && S.coolFull) return false;
     S.pouring = true; flowPour = audio.flow('pour');
     return true;
   }
@@ -436,21 +622,29 @@ export function createService(ctx) {
     S.pouring = false; pourStream.hide();
     if (flowPour) flowPour.stop(); flowPour = null;
   }
-  function finishCan() {
+  function finishCan(kind) {
     release(); S.busy = true;
-    const done = cans[S.canIdx];
+    const list = kind === 'cool' ? coolCans : cans;
+    const idx = kind === 'cool' ? S.coolCanIdx : S.canIdx;
+    const done = list[idx];
     const qShelf = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, Math.PI / 2, 0));
-    fly(done, shelfPos(S.canIdx), 0.9, 0.4, () => {
-      done.rotation.set(0, Math.PI / 2, 0);
-      if (S.canIdx + 1 < cans.length) {
-        S.canIdx++; refreshCanPick();
-        const n = cans[S.canIdx];
-        canPoseAboveFiller(n);
+    const home_ = kind === 'cool' ? cartTop(0, -0.14) : shelfPos(idx);
+    fly(done, home_, 0.9, 0.4, () => {
+      done.rotation.set(0, kind === 'cool' ? Math.PI / 2 : Math.PI / 2, 0);
+      if (idx + 1 < list.length) {
+        if (kind === 'cool') { S.coolCanIdx++; refreshCoolPick(); } else { S.canIdx++; refreshCanPick(); }
+        const n = list[kind === 'cool' ? S.coolCanIdx : S.canIdx];
+        poseAbove(n, kind === 'cool' ? radTopWorld() : fillerWorld());
         const to = n.position.clone(), q1 = n.quaternion.clone();
-        putCanOnShelf(S.canIdx);
+        if (kind === 'cool') { n.position.copy(cartTop(0, -0.14)); n.rotation.set(0, Math.PI / 2, 0); }
+        else putCanOnShelf(S.canIdx);
         fly(n, to, 1.0, 0.45, () => { n.userData.baseY = n.position.y; setStep(S.idx, true); }, q1);
+      } else if (kind === 'cool') {
+        S.coolFull = true; audio.ding();
+        ui.toast('Антифриз залит по уровню — закрути крышку радиатора');
+        next();
       } else {
-        S.full = true; audio.ding();
+        S.full = true; S.rig.oilFilled = true; audio.ding();
         ui.toast('Масло залито по норме — проверь уровень щупом');
         next();
       }
@@ -462,7 +656,7 @@ export function createService(ctx) {
     ui.markAllDone(); ui.hint(''); ui.showClock(false); ui.gauge(false);
     setHighlight(null);
     const time = S.elapsed, stars = time < 300 ? 3 : time < 480 ? 2 : 1;
-    onDone({ time, stars, engine: S.rig.spec });
+    onDone({ time, stars, engine: S.rig.spec, fluids: Math.round(S.fluids), jobKind: S.job.kind });
   }
 
   /* ============================ СВАП ============================ */
@@ -512,7 +706,7 @@ export function createService(ctx) {
   /* ============================ КАДР ============================ */
   function update(dt, now) {
     tw.update(now);
-    drainStream.update(dt); pourStream.update(dt);
+    drainStream.update(dt); pourStream.update(dt); coolStream.update(dt);
     if (S.waitLift != null && Math.abs(garage.api.liftH - S.waitLift) < 0.012) { S.waitLift = null; audio.clunk(); next(); }
     const id = curId();
     if (id === 'wait' && S.draining) {
@@ -523,15 +717,27 @@ export function createService(ctx) {
       pan.userData.pool.scale.set(s, 0.72 * s, 1);
       if (p >= 1) endDrain();
     }
-    if (id === 'pour' && S.pouring && !S.busy) {
-      S.oil = Math.min(S.rig.spec.oilLiters, S.oil + dt * POUR_RATE);
-      ui.gauge(true, S.oil, S.rig.spec.oilLiters);
-      const can = cans[S.canIdx];
+    if (id === 'cool_wait' && S.coolDraining) {
+      const p = Math.min(1, (now - S.coolDrainT0) / COOL_DRAIN_MS);
+      coolStream.thickness = 0.9 - 0.7 * p;
+      coolStream.rate = 45 * (1 - p * 0.7);
+      if (p >= 1) endCoolDrain();
+    }
+    if ((id === 'pour' || id === 'cool_pour') && S.pouring && !S.busy) {
+      const isCool = id === 'cool_pour';
+      const total = isCool ? COOLANT_LITERS : S.rig.spec.oilLiters;
+      const price = (isCool ? S.job.coolant : S.job.oil).price;
+      if (isCool) S.cool = Math.min(total, S.cool + dt * POUR_RATE);
+      else S.oil = Math.min(total, S.oil + dt * POUR_RATE);
+      S.fluids += dt * POUR_RATE * price;
+      ui.gauge(true, isCool ? S.cool : S.oil, total, isCool ? 'Антифриз' : 'Свежее масло');
+      const can = (isCool ? coolCans : cans)[isCool ? S.coolCanIdx : S.canIdx];
       can.position.y = can.userData.baseY + Math.sin(now / 120) * 0.004;   // руки чуть дрожат
       can.updateMatrixWorld(true);
-      pourStream.set(can.userData.spout.getWorldPosition(new THREE.Vector3()), fillerWorld(), 0.75);
+      const target = isCool ? radTopWorld() : fillerWorld();
+      pourStream.set(can.userData.spout.getWorldPosition(new THREE.Vector3()), target, 0.75);
       pourStream.rate = 25;
-      if (S.oil >= cumCapacity(S.canIdx) - 1e-3) finishCan();
+      if ((isCool ? S.cool : S.oil) >= cumCapacity(isCool ? coolCans : cans, isCool ? S.coolCanIdx : S.canIdx) - 1e-3) finishCan(isCool ? 'cool' : 'oil');
     }
     if (S.active && !S.done) { S.elapsed = (now - S.t0) / 1000; ui.clock(fmt(S.elapsed)); }
     if (hl && S.active && !S.busy) {
@@ -547,11 +753,14 @@ export function createService(ctx) {
     setEngine, start, cancel, swap, pick, click, press, release, update, setHood,
     /** мотор снова ставят в машину — убрать его из «склада» на поддонах */
     forget(r) { const i = stored.indexOf(r); if (i >= 0) stored[i] = null; },
-    get busy() { return S.busy; }, get active() { return S.active; }, get done() { return S.done; }, get full() { return S.full; },
+    get busy() { return S.busy; }, get active() { return S.active; }, get done() { return S.done; },
+    /** можно ли ехать: масло залито в этот двигатель (переживает антифризные работы) */
+    get full() { return !!(S.rig && S.rig.oilFilled); },
     get hoodT() { return S.hoodT; }, get oil() { return S.oil; }, get stepIndex() { return S.idx; }, get stepId() { return curId(); },
     get spec() { return S.rig && S.rig.spec; }, get cans() { return cans; },
+    get fluids() { return Math.round(S.fluids); }, get jobKind() { return S.job && S.job.kind; },
     /** мировая точка текущей цели (центр маркера) — для сквозной проверки реальными кликами */
     focusWorld() { return hl && hl.focus ? hl.focus.getWorldPosition(new THREE.Vector3()) : null; },
-    stepIds: stepDefs.map((s) => s[0]),
+    get stepIds() { return (S.steps || buildSteps(S.job || { includeCoolant: false })).map((s) => s[0]); },
   };
 }
