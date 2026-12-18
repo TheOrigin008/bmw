@@ -7,7 +7,7 @@ import {
   mat, mesh, box, rbox, cyl, cylX, cylZ, torus, tube, lathe,
   canvasTex, labelMesh, group, place, clamp, lerp, smoothstep,
   polygon, extrudeMeshZ,
-} from './util.js';
+} from './util.js?v=19a';
 
 export const GARAGE = { minX: -5.6, maxX: 3.0, halfW: 4.2, height: 3.7, wallT: 0.2, doorX: 3.0, doorHalfW: 1.8, doorH: 2.7 };
 

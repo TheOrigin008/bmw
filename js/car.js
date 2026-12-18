@@ -4,13 +4,13 @@
 // водитель слева (z ≈ -0.37). Origin на земле между осями (см. js/util.js).
 // Экспорт: CAR (габариты/точки привязки) и createE36() -> RIG.
 //
-import { buildBody } from './body.js';
+import { buildBody } from './body.js?v=19a';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   mat, paintMat, mesh, group, place, box, rbox, cyl, cylX, cylZ, tube, lathe,
   canvasTex, labelMesh, clamp, polygon, extrudeZ,
-} from './util.js';
+} from './util.js?v=19a';
 
 const D2R = Math.PI / 180;
 

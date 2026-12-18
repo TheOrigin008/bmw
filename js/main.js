@@ -2,15 +2,15 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { createWorld } from './world.js';
-import { createGarage } from './garage.js';
-import { createE36, CAR } from './car.js';
-import { ENGINES, buildEngine } from './engines.js';
-import { GEARBOXES, TIRES, OILS, COOLANTS, BOX_FLUIDS, effectiveSpec, byId } from './shop.js';
-import { AudioSys } from './audio.js';
-import { createDriving } from './driving.js';
-import { mountHUD, createUI } from './ui.js';
-import { createService } from './service.js';
+import { createWorld } from './world.js?v=19a';
+import { createGarage } from './garage.js?v=19a';
+import { createE36, CAR } from './car.js?v=19a';
+import { ENGINES, buildEngine } from './engines.js?v=19a';
+import { GEARBOXES, TIRES, OILS, COOLANTS, BOX_FLUIDS, effectiveSpec, byId } from './shop.js?v=19a';
+import { AudioSys } from './audio.js?v=19a';
+import { createDriving } from './driving.js?v=19a';
+import { mountHUD, createUI } from './ui.js?v=19a';
+import { createService } from './service.js?v=19a';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const SAVE_KEY = 'myBavarianSummer.v1';

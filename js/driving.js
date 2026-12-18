@@ -9,7 +9,7 @@
 // поворот руля перепроецирует скорость (машина повернулась — вектор запаздывает), боковое
 // сцепление гасит vR; ручник рыхлит сцепление → занос. Кузов — капсула из двух окружностей.
 import * as THREE from 'three';
-import { clamp, lerp, smoothstep } from './util.js';
+import { clamp, lerp, smoothstep } from './util.js?v=19a';
 
 // Габариты гаража (интерьер) — те же константы, что у модуля гаража
 export const GAR = { minX: -5.6, maxX: 3.0, minZ: -4.2, maxZ: 4.2, gateHalf: 1.8, gateH: 2.7, wall: 0.4 };

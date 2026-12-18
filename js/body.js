@@ -14,7 +14,7 @@ import {
   roundedRectShape,
   labelMesh,
   canvasTex,
-} from './util.js';
+} from './util.js?v=19a';
 
 export function buildBody(car, m) {
   const {

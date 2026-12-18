@@ -10,7 +10,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   mat, mesh, box, rbox, cyl, cylX, torus, lathe, canvasTex, labelMesh,
   group, place, clamp, lerp, smoothstep, polygon, extrudeMeshZ, mulberry32,
-} from './util.js';
+} from './util.js?v=19a';
 
 /* ---------------- локальные canvas-текстуры ---------------- */
 
