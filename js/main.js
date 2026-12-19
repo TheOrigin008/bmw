@@ -331,7 +331,9 @@ async function pickItem(catId, it) {
   ui.setEngine(spec()); save();
 }
 
-async function pickEngine(e) {
+async function pickEngine(row) {
+  try {
+  const e = ENGINES.find((x) => x.id === row.id) || row;   // настоящий spec мотора — у строки магазина полей нет
   if (e.id === G.engineId) return;
   if (!G.owned.has(e.id)) {
     if (G.wallet < e.price) { ui.toast('Не хватает денег — сделай ещё пару ТО'); return; }
@@ -346,7 +348,7 @@ async function pickEngine(e) {
   const newRig = getRig(e.id);
   service.forget(newRig);
   G.engineId = e.id; rig = newRig;
-  ui.setEngine(e); ui.setDriveReady(false, driveBlock()); save();
+  ui.setEngine(spec()); ui.setDriveReady(false, driveBlock()); save();
   service.swap(newRig, (r, liftY) => {
     car.bay.mount.add(r.group);
     r.group.position.set(0, liftY, 0); r.group.rotation.set(0, 0, 0); r.group.visible = true;
@@ -358,6 +360,12 @@ async function pickEngine(e) {
     });
   });
   G.mode = 'garage';
+  } catch (err) {
+    window.__swapErr = (err && err.stack) || String(err);
+    G.mode = 'garage';
+    try { service.cancel(); } catch (e2) {}
+    ui.toast('Ошибка свапа — смотри консоль');
+  }
 }
 
 /* ============================ UI-КНОПКИ ============================ */
