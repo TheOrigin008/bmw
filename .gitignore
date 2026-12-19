@@ -5,3 +5,15 @@ refs/
 *.log
 Thumbs.db
 .DS_Store
+# сырьё выпечки карты (ответы Overpass, тайлы рельефа) — скачивается заново за минуту
+tools/.cache/
+# коммерческая музыка в машину: каждый кладёт свой файл в assets/audio/, в репозиторий не входит
+assets/audio/*.mp3
+assets/audio/*.m4a
+assets/audio/*.ogg
+assets/audio/*.wav
+assets/audio/*.flac
+# рабочие файлы ассистента (планы, состояние сессий) — не часть игры
+.zcode/
+# резервные копии Blender
+*.blend1

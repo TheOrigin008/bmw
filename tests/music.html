@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><title>test: магнитола</title>
+<style>
+body{margin:0;overflow:hidden;background:#111}
+#hud{position:fixed;left:16px;top:14px;color:#e8e6e0;font:13.5px "Segoe UI",system-ui,Arial,sans-serif;background:rgba(16,18,22,.84);border:1px solid rgba(255,255,255,.09);border-radius:12px;padding:10px 14px;max-width:min(560px,90vw)}
+#hud .song{color:#ffd9a0;font-weight:600}
+#hud .dim{color:#9aa0a6}
+#hud .kbd{color:#8fc7ff}
+</style>
+<script type="importmap">
+{"imports":{"three":"../lib/three.module.js","three/addons/":"../lib/addons/"}}
+</script>
+</head><body>
+<div id="hud">…</div>
+<script type="module">
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { mat } from '../js/util.js';
+import { createE36 } from '../js/car.js';
+import { AudioSys } from '../js/audio.js';
+import { createMusic } from '../js/music.js';
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x14171b);
+scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+scene.add(new THREE.HemisphereLight(0xbfe0ff, 0x5a6a4a, 0.6));
+const sun = new THREE.DirectionalLight(0xfff4e0, 2.6);
+sun.position.set(6, 9, 4); sun.castShadow = true;
+sun.shadow.normalBias = .008; sun.shadow.bias = -.00015; sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -6, right: 6, top: 6, bottom: -6, near: 1, far: 30 });
+scene.add(sun);
+const cabin = new THREE.PointLight(0xfff2dd, 14, 4, 1.6); cabin.position.set(-0.1, 1.25, -0.1); scene.add(cabin); // свет в салоне
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), mat('#4a4e55', { roughness: 1 }));
+floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
+
+// настоящая машина + камера «из салона»: глаза водителя, взгляд +X, клевок -0.236 рад
+const rig = createE36();
+scene.add(rig.group);
+const camera = new THREE.PerspectiveCamera(72, innerWidth / innerHeight, 0.05, 200);
+camera.position.copy(rig.driverEye);
+camera.rotation.set(-0.236, -Math.PI / 2, 0, 'YXZ');
+scene.add(camera);
+
+// модуль музыки подключается ровно как в игре
+const audio = new AudioSys();
+const music = createMusic({ audio, rig, camera, renderer, ui: { toast(msg) { console.log('toast:', msg); } } });
+
+/* ---------- ввод: как в игре ---------- */
+const ray = new THREE.Raycaster();
+const ptr = new THREE.Vector2();
+let hovered = false;
+function overRadio(e) {
+  ptr.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+  ray.setFromCamera(ptr, camera);
+  return ray.intersectObjects(music.hitObjects, false).length > 0;
+}
+addEventListener('pointermove', (e) => {
+  const on = overRadio(e);
+  if (on !== hovered) { hovered = on; music.hover(on); renderer.domElement.style.cursor = on ? 'pointer' : ''; }
+});
+addEventListener('pointerdown', () => { audio.unlock(); });               // первый жест — разблокировка звука
+addEventListener('click', (e) => { if (overRadio(e)) music.click(); });
+addEventListener('wheel', (e) => { if (overRadio(e)) music.wheel(e.deltaY); }, { passive: true });
+
+/* ---------- клавиши: [1] зажигание, [0] выкл, [E] двигатель ---------- */
+let engineOn = false;
+addEventListener('keydown', (e) => {
+  if (e.key === '1') { audio.unlock(); music.power(true); }
+  if (e.key === '0') music.power(false);
+  if (e.key === 'e' || e.key === 'E' || e.key === 'у') {
+    audio.unlock();
+    engineOn = !engineOn;
+    if (engineOn) { audio.starter(); audio.engine.start({ cylinders: 6, redline: 6500 }); }
+    else audio.engine.stop();
+  }
+});
+
+/* ---------- HUD ---------- */
+const hud = document.getElementById('hud');
+hud.innerHTML = '<div class="dim">Наведи мышь на магнитолу справа от руля. <span class="kbd">[1]</span> — зажигание, <span class="kbd">[0]</span> — выключить, <span class="kbd">[E]</span> — двигатель. ЛКМ по магнитоле — вставить/извлечь диск, колесо мыши над ней — громкость.</div><div id="h1" class="song"> </div><div id="h2" class="dim"> </div>';
+const h1 = document.getElementById('h1'), h2 = document.getElementById('h2');
+function hudTick() {
+  const i = music.info(), hint = music.hint();
+  h1.textContent = i.playing
+    ? `♪ ${i.title} · ${i.time.toFixed(1).padStart(5, '0')} / ${i.duration.toFixed(0)} с · громкость ${Math.round(i.volume * 100)}% (${i.kind})`
+    : (i.loaded === 'disc' ? `диск в магните: ${i.title} — пауза` : 'диска нет');
+  h2.textContent = hint ? 'Подсказка: ' + hint : (i.busy ? 'магнитола работает…' : '');
+}
+music.onInfo = hudTick;
+
+window.__test = { rig, music, camera, renderer, audio, scene };
+window.__ready = true;
+
+const clock = new THREE.Clock();
+function loop() {
+  requestAnimationFrame(loop);
+  const dt = Math.min(clock.getDelta(), 0.05);
+  rig.api.update(dt);
+  music.update(dt);
+  if (engineOn) audio.engine.update(850, 0.12, dt);
+  hudTick();
+  renderer.render(scene, camera);
+}
+loop();
+</script>
+</body></html>

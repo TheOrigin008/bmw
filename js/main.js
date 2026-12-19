@@ -3,17 +3,22 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { createWorld } from './world.js?v=19a';
+import { createTestMap } from './testmap.js?v=19a';
+import { createMinimap } from './city/minimap.js?v=19a';
+import { createSky } from './sky.js?v=19a';
 import { createGarage } from './garage.js?v=19a';
 import { createE36, CAR } from './car.js?v=19a';
 import { ENGINES, buildEngine } from './engines.js?v=19a';
 import { GEARBOXES, TIRES, OILS, COOLANTS, BOX_FLUIDS, effectiveSpec, byId } from './shop.js?v=19a';
 import { AudioSys } from './audio.js?v=19a';
 import { createDriving } from './driving.js?v=19a';
+import { createMusic } from './music.js?v=19a';
 import { mountHUD, createUI } from './ui.js?v=19a';
 import { createService } from './service.js?v=19a';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const SAVE_KEY = 'myBavarianSummer.v1';
+const STARTING_CASH = 10_000_000;
 const PAY = { oil: 60000, cool: 15000, gear: 20000, filters: 12000 };  // оплата за наряды
 const fmt = (t) => `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
 const ease = (k) => (k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2);
@@ -50,7 +55,12 @@ function flyCamera(pos, tgt, dur = 1.25) { camTween = { t0: performance.now(), d
 controls.addEventListener('start', () => (camTween = null));
 
 /* ============================ МОДУЛИ ============================ */
-const world = createWorld(scene, renderer);
+// карта: по умолчанию — тестовая 1×1 км (js/testmap.js); ?map=bavaria — старая рукописная деревня
+const params = new URLSearchParams(location.search);
+let useMap = params.get('map') !== 'bavaria';
+let world = null, city = null;
+const mapSky = useMap ? createSky(scene, { radius: 2000, fog: [260, 2500] }) : null;   // свет в гараже
+if (!useMap) world = createWorld(scene, renderer);
 const garage = createGarage(scene);
 // пол гаража и трава мира лежат на одной высоте y=0 и спорят за глубину — приподнимаем пол на 6 мм (ниже жёлтой разметки)
 garage.group.traverse((o) => {
@@ -60,18 +70,36 @@ const car = createE36(); scene.add(car.group);
 car.driverEye = car.driverEye || CAR.driverEye;
 const audio = new AudioSys();
 
+// карта собирается в фоне: гараж работает сразу, выезд открывается, когда тайлы вокруг гаража готовы
+const DBG = { freeCam: null, cityError: null };
+const cityReady = useMap
+  ? Promise.resolve()
+    .then(() => { city = createTestMap({ scene, renderer, sky: mapSky, garage }); return city.api.loadAround(0, 0); })
+    .then(() => { city.api.update(0, 0, camera.position); return city; })
+    .catch((e) => {
+      DBG.cityError = String(e && e.stack || e);
+      console.error('Карта не собралась:', e);
+      ui.toast('Карта не собралась — включил старую деревню');
+      useMap = false;
+      scene.remove(mapSky.sky, mapSky.sun, mapSky.sun.target, mapSky.hemi);
+      world = createWorld(scene, renderer);
+      return null;
+    })
+  : Promise.resolve(null);
+
 /* ---------- двигатели ---------- */
 const rigs = new Map();
 const buildRig = (id) => buildEngine(id, { mount: CAR.bay.mount.clone(), radiatorPorts: { top: car.bay.radiatorPorts.top.clone(), bottom: car.bay.radiatorPorts.bottom.clone() } });
 const getRig = (id) => { if (!rigs.has(id)) rigs.set(id, buildRig(id)); return rigs.get(id); };
 
 /* ---------- сохранение ---------- */
-const G = { mode: 'menu', engineId: 'm52b28', owned: new Set(['m52b28']), wallet: 300000, best: null,
+const G = { mode: 'menu', engineId: 'm52b28', owned: new Set(['m52b28']), wallet: STARTING_CASH, best: null,
   boxId: null, tireId: 'dunlop', oilId: 'castrol', coolantId: 'g12', gbFluidId: null,
   ownedBoxes: new Set(), ownedTires: new Set(['dunlop']), season: 'summer' };
 function save() {
   try {
     localStorage.setItem(SAVE_KEY, JSON.stringify({
+      funded: true,
       engineId: G.engineId, owned: [...G.owned], wallet: G.wallet, best: G.best,
       boxId: G.boxId, tireId: G.tireId, oilId: G.oilId, coolantId: G.coolantId, gbFluidId: G.gbFluidId,
       ownedBoxes: [...G.ownedBoxes], ownedTires: [...G.ownedTires], season: G.season,
@@ -94,6 +122,11 @@ function save() {
     G.ownedBoxes = new Set(Array.isArray(d.ownedBoxes) ? d.ownedBoxes.filter((b) => GEARBOXES.some((x) => x.id === b)) : []);
     G.ownedTires = new Set(Array.isArray(d.ownedTires) && d.ownedTires.length ? d.ownedTires.filter((t) => TIRES.some((x) => x.id === t)) : ['dunlop']);
     if (d.season === 'winter' || d.season === 'summer') G.season = d.season;
+    // One-time top-up for saves that predate the new starting balance.
+    if (!d.funded) {
+      G.wallet = Math.max(G.wallet, STARTING_CASH);
+      save();
+    }
   } catch (e) { /* битое сохранение — начинаем с нуля */ }
 })();
 /** эффективная машина: мотор + коробка + масло (+3% за гоночное) + шины (сцепление) */
@@ -145,40 +178,55 @@ const service = createService({
 });
 service.setEngine(rig);
 
-/* ---------- езда ---------- */
-const driving = createDriving({
-  scene, camera, renderer, car, garage, audio,
-  seasonFn: () => G.season,
-  onEvent: (type) => {
-    if (type === 'engine-on') car.api.setLights(true);
-    if (type === 'engine-off') car.api.setLights(false);
-    if (type === 'parked') parked();
-  },
-});
+/* ---------- езда и музыка: создаются при первом входе, когда карта уже готова ---------- */
+let driving = null, music = null, minimap = null;
+let minimapOn = params.get('mini') !== '0';
+function onDriveEvent(type) {
+  if (type === 'engine-on') car.api.setLights(true);
+  if (type === 'engine-off') car.api.setLights(false);
+  if (type === 'parked') parked();
+  if (type === 'minimap') { minimapOn = !minimapOn; if (minimap) minimap.setVisible(minimapOn); }
+}
+function ensureDriving() {
+  if (driving) return driving;
+  music = createMusic({ audio, rig: car, camera, renderer, ui });
+  driving = createDriving({
+    scene, camera, renderer, car, garage, audio, ui, music, onEvent: onDriveEvent,
+    seasonFn: () => G.season,
+    ground: city?.ground, statics: city?.statics, roads: city?.roads,
+  });
+  return driving;
+}
 
 /* ============================ РЕЖИМЫ ============================ */
 function driveBlock() {
+  if (G.mode === 'swap') return 'Дождись установки двигателя';
   if (service.active) return 'Сначала закончи ТО';
   if (!service.full) return 'В двигателе нет масла — сначала залей';
   if (garage.api.liftH > 0.05) return 'Опусти машину с подъёмника';
   return '';
 }
 async function enterDriving() {
-  const why = driveBlock();
+  const why = driveBlock() || (useMap && !city ? 'Карта ещё собирается — подожди секунду' : '');
   if (why) { ui.toast(why); return; }
   audio.unlock();
+  const d = ensureDriving();
+  setDoors(false);
   G.mode = 'drive';
   await ui.fadeTo(1, 250);
   service.setHood(0);
   ui.hideWin(); ui.showSteps(false); ui.hint(''); ui.setGarageTools(false);
-  driving.enter({ spec: spec(), rig: car });
+  d.enter({ spec: spec(), rig: car });
   camTween = null;
+  if (city && !minimap) minimap = createMinimap(city);
+  if (minimap) minimap.setVisible(minimapOn);
   await ui.fadeTo(0, 250);
 }
 async function parked() {
   await ui.fadeTo(1, 250);
+  if (minimap) minimap.setVisible(false);
   driving.exit();
-  car.group.position.set(0, 0, 0); car.group.rotation.set(0, 0, 0);
+  car.group.position.set(0, 0, 0); car.group.quaternion.set(0, 0, 0, 1);
   garage.api.setDoor(0);
   G.mode = 'garage';
   ui.setGarageTools(true); ui.crosshair(false); ui.setDriveReady(true, '');
@@ -289,6 +337,7 @@ async function pickEngine(e) {
     if (G.wallet < e.price) { ui.toast('Не хватает денег — сделай ещё пару ТО'); return; }
     G.wallet -= e.price; G.owned.add(e.id);
   }
+  setDoors(false);
   G.mode = 'swap';
   garage.api.setLift(0);
   const h0 = service.hoodT;
@@ -312,31 +361,40 @@ async function pickEngine(e) {
 }
 
 /* ============================ UI-КНОПКИ ============================ */
-ui.showStart(G.best ? `Лучшее время ТО: <b>${fmt(G.best)}</b> · кошелёк механика: <b>${Math.round(G.wallet / 1000)} тыс. ₽</b>` : '');
+ui.showStart((G.best ? `Лучшее время ТО: <b>${fmt(G.best)}</b> · ` : '') +
+  `Кошелёк механика: <b>${G.wallet.toLocaleString('ru-RU')} ₽</b>` +
+  (useMap ? ' · Карта: <b>тестовая, 1×1 км</b>' : ''));
 ui.onStart(() => {
   audio.unlock(); ui.hideStart(); ui.setGarageTools(true); ui.setEngine(spec());
   ui.setDriveReady(!driveBlock(), driveBlock() || 'нет масла — сделай ТО');
   ui.setJobsEnabled(true);
   ui.setSeason(G.season);
-  world.api.setSeason && world.api.setSeason(G.season);
+  world?.api?.setSeason && world.api.setSeason(G.season);   // зима-визуал есть только у карты «Бавария»
   G.mode = 'garage'; controls.autoRotate = false;
   flyCamera(VIEW.home.pos, VIEW.home.tgt, 1.4);
   ui.hint('Выбери работу: <b>🛢 Масло</b>, <b>🧪 Антифриз</b>, <b>⚙ КПП</b> или <b>🌀 Фильтры</b> — запчасти в <b>🛒 Магазине</b>');
 });
 ui.onMute(() => { audio.unlock(); audio.muted = !audio.muted; ui.setMuted(audio.muted); });
-ui.onSeason(() => {
-  audio.unlock();
-  G.season = G.season === 'winter' ? 'summer' : 'winter';
-  ui.setSeason(G.season);
-  world.api.setSeason && world.api.setSeason(G.season);
-  save();
-  ui.toast(G.season === 'winter' ? '❄ Зима! На 5W/10W мотор может не завестись — лей 0W' : '☀ Лето. Любое масло по вкусу');
-});
-ui.onSwap(openStore);
+  ui.onSeason(() => {
+    audio.unlock();
+    G.season = G.season === 'winter' ? 'summer' : 'winter';
+    ui.setSeason(G.season);
+    world?.api?.setSeason && world.api.setSeason(G.season);   // зима-визуал есть только у карты «Бавария»
+    save();
+    ui.toast(G.season === 'winter' ? '❄ Зима! На 5W/10W мотор может не завестись — лей 0W' : '☀ Лето. Любое масло по вкусу');
+  });
+  ui.onSwap(openStore);
 ui.onOil(() => startJob('oil'));
 ui.onCool(() => startJob('cool'));
 ui.onGear(() => startJob('gear'));
 ui.onFilters(() => startJob('filters'));
+function setDoors(open) {
+  for (const id of Object.keys(car.doors)) car.api.setDoor(id, open ? 1 : 0);
+  ui.showDoorsOpen(open);
+}
+ui.onDoors(() => {
+  if (G.mode === 'garage') setDoors(!car.doors.FL.userData.tgt);
+});
 ui.onCloseSwap(() => ui.closeSwap());
 ui.onDrive(enterDriving);
 ui.onWinDrive(enterDriving);
@@ -362,7 +420,8 @@ addEventListener('pointerup', (e) => {
   if (pressing) { pressing = false; service.release(); down = null; return; }
   if (down && G.mode === 'garage' && !ui.swapOpen && (e.clientX - down.x) ** 2 + (e.clientY - down.y) ** 2 < 49) {
     const p = pickAt(e);
-    if (p) service.click(p);
+    if (p?.action === 'hood' && !service.active) service.setHood(service.hoodT ? 0 : 1);
+    else if (p) service.click(p);
   }
   down = null;
 });
@@ -375,7 +434,9 @@ addEventListener('pointermove', (e) => {
 
 /* ============================ ОТЛАДКА (автопрогон) ============================ */
 window.__game = {
-  G, service, car, garage, world, driving, camera, controls, ui,
+  G, service, car, garage, camera, controls, ui, cityReady, scene, renderer, DBG,
+  get world() { return world; }, get city() { return city; }, get driving() { return driving; },
+  get music() { return music; }, get minimap() { return minimap; },
   rig: () => rig, ENGINES,
   /** сам «кликает» правильные цели — для сквозной проверки */
   auto(interval = 450) {
@@ -392,6 +453,7 @@ window.__game = {
 
 /* ============================ ЦИКЛ ============================ */
 const clock = new THREE.Clock();
+const _fwd = new THREE.Vector3();
 let frame = 0;
 function loop() {
   requestAnimationFrame(loop);
@@ -399,11 +461,10 @@ function loop() {
   frame++;
 
   garage.api.update(dt, t);
-  world.api.update(dt, t, car.group.position);
   service.update(dt, now);
   updateTweens(now);
 
-  if (driving.active) {
+  if (driving && driving.active) {
     driving.update(dt);
     const {rpm, engineOn} = driving.state;
     rig.api.update(dt, t, engineOn);
@@ -414,9 +475,18 @@ function loop() {
     }
   } else {
     car.group.position.y = garage.api.liftH;
-    rig.api.update(dt, t, false);
+    if (G.mode !== 'swap') rig.api.update(dt, t, false);
   }
   car.api.update(dt);
+
+  // карта: поток тайлов вокруг машины (в гараже — вокруг нуля), миникарта
+  const carPos = car.group.position;
+  if (city) city.api.update(carPos.x, carPos.z, camera.position);
+  else if (world) world.api.update(dt, t, carPos);
+  if (minimap && driving && driving.active) {
+    _fwd.set(1, 0, 0).applyQuaternion(car.group.quaternion);
+    minimap.update(dt, carPos.x, carPos.z, Math.atan2(-_fwd.z, _fwd.x));
+  }
 
   if (camTween) {
     const k = ease(Math.min(1, (now - camTween.t0) / camTween.dur));
@@ -433,6 +503,7 @@ function loop() {
   if (frame % 30 === 0 && G.mode === 'garage') ui.setDriveReady(!driveBlock(), driveBlock());
 
   garage.api.setView(G.mode === 'drive' ? null : camera.position);
+  if (DBG.freeCam) { camera.position.copy(DBG.freeCam.pos); camera.lookAt(DBG.freeCam.tgt.x, DBG.freeCam.tgt.y, DBG.freeCam.tgt.z); }   // отладка: свободная камера
   renderer.render(scene, camera);
 }
 loop();

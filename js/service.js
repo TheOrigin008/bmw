@@ -84,9 +84,9 @@ export function createService(ctx) {
   picks.push(curPick);
 
   // капот
-  const hoodHit = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.14, 1.5), proxyMat);
-  hoodHit.visible = false; hoodHit.position.set(0.73, 0, 0); car.hoodPivot.add(hoodHit);
-  addPick('hood', hoodHit, { meshes: meshesOf(car.hoodPivot), focus: anchor(car.hoodPivot, 0.73, 0.04, 0), max: 0.35 });
+  const hoodHit = new THREE.Mesh(new THREE.BoxGeometry(1.30, 0.11, 1.44), proxyMat);
+  hoodHit.visible = false; hoodHit.position.set(.642, -.04, 0); hoodHit.rotation.z = -.107; car.hoodPivot.add(hoodHit);
+  addPick('hood', hoodHit, { meshes: meshesOf(car.hoodPivot), focus: anchor(car.hoodPivot, .642, -.015, 0), max: 0.35 });
   // пульт
   addPick('liftUp', proxy(post.userData.up, 0.1), { meshes: [post.userData.up], focus: post.userData.up });
   addPick('liftDown', proxy(post.userData.down, 0.1), { meshes: [post.userData.down], focus: post.userData.down });
@@ -955,7 +955,7 @@ export function createService(ctx) {
   }
 
   /* ============================ СВАП ============================ */
-  /** Свап: старый мотор уезжает на поддон, новый опускается в отсек. place(rig, liftY) монтирует мотор с подъёмом liftY. after — что делать после установки (по умолчанию сразу наряд по маслу). */
+  /** Свап: старый мотор уезжает на поддон, новый опускается в отсек. place(rig, liftY) монтирует мотор с подъёмом liftY. after — что делать после установки (по умолчанию сразу наряд по маслу с выбором масла). */
   function swap(rigNew, place, after) {
     cancel();
     const old = S.rig, g = old.group;

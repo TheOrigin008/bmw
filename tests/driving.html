@@ -105,13 +105,15 @@ function buildCarStub() {
   U.box(0.05, 0.12, 0.18, rvMat, -2.16, 0.45, 0.35, g, false);
   U.box(0.05, 0.12, 0.18, rvMat, -2.16, 0.45, -0.35, g, false);
 
-  const calls = { setSteer: 0, setSteeringWheel: 0, spin: 0, setGauges: 0, setLights: 0, setBrake: 0, setReverse: 0, setDoor: 0, setHood: 0 };
+  const calls = { setSteer: 0, setSteeringWheel: 0, spin: 0, spinWheel: 0, setTravel: 0, setGauges: 0, setLights: 0, setBrake: 0, setReverse: 0, setDoor: 0, setHood: 0 };
   const api = {
     lastGauges: [0, 0, 0, 0],
     calls,
-    setSteer(rad) { calls.setSteer++; for (const w of wheels) if (w.front) w.steer.rotation.y = rad; },
+    setSteer(rad, rad2) { calls.setSteer++; for (const w of wheels) if (w.front) w.steer.rotation.y = rad2 === undefined ? rad : (w.steer.position.z < 0 ? rad : rad2); },
     setSteeringWheel(rad) { calls.setSteeringWheel++; swSpin.rotation.x = rad; },
     spin(distM) { calls.spin++; for (const w of wheels) w.spin.rotation.x += distM / 0.32; },
+    spinWheel(i, distM) { calls.spinWheel++; const w = wheels[i]; if (w) w.spin.rotation.x += distM / 0.32; },
+    setTravel(i, dy) { calls.setTravel++; const w = wheels[i]; if (w) { if (w.baseY === undefined) w.baseY = w.steer.position.y; w.steer.position.y = w.baseY + dy; } },
     setGauges(kmh, rpm, fuel01, temp01) { calls.setGauges++; api.lastGauges = [kmh, rpm, fuel01, temp01]; },
     setLights(on) { calls.setLights++; hlMat.emissiveIntensity = on ? 1.6 : 0; },
     setBrake(on) { calls.setBrake++; brMat.emissiveIntensity = on ? 1.5 : 0.1; },
@@ -179,7 +181,7 @@ function loop() {
   setTimeout(loop, 16);
   const dt = Math.min(clock.getDelta(), 0.5);
   if (window.__auto !== false) stepSim(dt); // в ручном режиме симул двигает только __tick
-  if (!driving.active) controls.update();
+  if (!driving.active) { controls.update(); } else { controls.enabled = false; } // в езде камерой ведёт driving.js
   renderer.render(scene, camera);
 }
 window.__stepSim = stepSim;

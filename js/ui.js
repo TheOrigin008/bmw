@@ -81,6 +81,7 @@ const HTML = `
   <div class="panel" id="engineBadge"></div>
   <div class="panel" id="stepsWrap" style="display:none"><div class="cap">Чек-лист ТО</div><ol id="steps"></ol></div>
   <div class="panel" id="toolbar"><span id="clock" style="display:none">00:00</span>
+    <button id="btnDoors" class="tb" style="display:none" aria-pressed="false">Двери</button>
     <button id="btnOil" class="tb" style="display:none">🛢 Масло</button>
     <button id="btnCool" class="tb" style="display:none">🧪 Антифриз</button>
     <button id="btnGear" class="tb" style="display:none">⚙ КПП</button>
@@ -95,8 +96,8 @@ const HTML = `
   <div id="crosshair"></div>
 </div>
 <div class="overlay" id="start"><div class="card"><div class="bav"></div><h1>МОЁ БАВАРСКОЕ ЛЕТО</h1>
-  <p>Твой гараж, твоя <b>E36</b> и целое лето впереди. Поменяй масло по регламенту, свапни мотор посерьёзнее — и выезжай из ворот: за ними баварские поля и пустая дорога.</p>
-  <div class="keys">🖱 ЛКМ — вращать камеру, колесо — зум · клик по оранжевому маркеру — действие<br>🛢 На шаге заливки — <b>зажми и держи</b> ЛКМ на канистре<br>🚗 За рулём: WASD — езда, Space — ручник, C — камера</div>
+  <p>Твой гараж, твоя <b>E36</b> и целое лето впереди. Поменяй масло по регламенту, свапни мотор посерьёзнее — и выезжай из ворот: за ними деревня с главной улицей, лесом, прудом и холмами.</p>
+  <div class="keys">🖱 ЛКМ — вращать камеру, колесо — зум · клик по оранжевому маркеру — действие<br>🛢 На шаге заливки — <b>зажми и держи</b> ЛКМ на канистре<br>🚗 За рулём: W/S — газ и тормоз, A/D — руль, Shift/Ctrl — передачи, Space — ручник, E — стартер, C — камера, R — на дорогу, M — карта<br>🎵 Наведи курсор на магнитолу и кликни — вставишь диск</div>
   <p id="startNote"></p><button class="big" id="startBtn">Открыть гараж</button></div></div>
 <div class="overlay" id="win" style="display:none"><div class="card"><h2>✅ Работа сдана!</h2><div class="stars" id="winStars"></div><p id="winText"></p>
   <button class="big" id="winDrive">🚗 За руль!</button><button class="big ghost" id="winStay">Остаться в гараже</button></div></div>
@@ -119,7 +120,7 @@ export function createUI() {
     win: $('win'), winStars: $('winStars'), winText: $('winText'), winDrive: $('winDrive'), winStay: $('winStay'),
     swap: $('swap'), swapList: $('swapList'), swapClose: $('swapClose'), swapNote: $('swapNote'), swapTabs: $('swapTabs'),
     engineBadge: $('engineBadge'), stepsWrap: $('stepsWrap'), steps: $('steps'),
-    clock: $('clock'), btnSwap: $('btnSwap'), btnDrive: $('btnDrive'), btnMute: $('btnMute'), btnOil: $('btnOil'), btnCool: $('btnCool'),
+    clock: $('clock'), btnDoors: $('btnDoors'), btnSwap: $('btnSwap'), btnDrive: $('btnDrive'), btnMute: $('btnMute'), btnOil: $('btnOil'), btnCool: $('btnCool'),
     btnGear: $('btnGear'), btnFilters: $('btnFilters'), btnSeason: $('btnSeason'),
     pick: $('pick'), pickTitle: $('pickTitle'), pickList: $('pickList'), pickCancel: $('pickCancel'),
     hint: $('hint'), toast: $('toast'), gauge: $('gauge'), gaugeLabel: $('gaugeLabel'), gaugeVal: $('gaugeVal'), gaugeFill: $('gaugeFill'),
@@ -218,6 +219,11 @@ export function createUI() {
     onCloseSwap(fn) { el.swapClose.onclick = fn; },
     get swapOpen() { return el.swap.style.display === 'flex'; },
     /* ---- кнопки ---- */
+    onDoors(fn) { el.btnDoors.onclick = fn; },
+    showDoorsOpen(open) {
+      el.btnDoors.textContent = open ? 'Закрыть двери' : 'Открыть двери';
+      el.btnDoors.setAttribute('aria-pressed', String(open));
+    },
     onSwap(fn) { el.btnSwap.onclick = fn; },
     onOil(fn) { el.btnOil.onclick = fn; },
     onCool(fn) { el.btnCool.onclick = fn; },
@@ -229,7 +235,7 @@ export function createUI() {
     onMute(fn) { el.btnMute.onclick = fn; },
     setMuted(m) { el.btnMute.textContent = m ? '🔇' : '🔊'; },
     setGarageTools(show) {
-      for (const b of [el.btnSwap, el.btnOil, el.btnCool, el.btnGear, el.btnFilters, el.btnDrive]) b.style.display = show ? 'inline-block' : 'none';
+      for (const b of [el.btnDoors, el.btnSwap, el.btnOil, el.btnCool, el.btnGear, el.btnFilters, el.btnDrive]) b.style.display = show ? 'inline-block' : 'none';
     },
     /** подсветить кнопки работ, пока механизм занят */
     setJobsEnabled(on, reason) {
