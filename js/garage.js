@@ -222,7 +222,7 @@ export function createGarage(scene) {
   const wallMat = (w, h) => {
     const t = texWall.clone(); t.needsUpdate = true;
     t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(Math.max(1, w / 2.4), Math.max(1, h / 2.4));
-    return mat('#ffffff', { map: t, roughness: 0.92 });
+    return mat('#ffffff', { map: t, roughness: 0.92, transparent: true, opacity: 1 });
   };
   const M = {
     plinth: mat('#4d5850', { roughness: 0.85 }),
@@ -247,26 +247,38 @@ export function createGarage(scene) {
 
   /* ================== 1. ОБОЛОЧКА: стены, окно, калитка ================== */
   // Стена -Z (сзади) с окном (проём x -1.4..0.2, y 1.1..2.3)
+  const fadeWalls = [];   // {group, axis:'x'|'z', outward:+1|-1} — растворяются, когда камера у стены/снаружи
   const wallZback = group(0, 0, -4.3, G);
   const wz = [ // [w, h, x, y]
     [2.4, 3.7, -4.6, 1.85], [5.0, 3.7, 0.7, 1.85], // слева/справа от окна
     [1.6, 1.1, -0.6, 0.55], [1.6, 1.4, -0.6, 3.0],  // под/над окном
   ];
   wz.forEach(([w, h, x, y]) => box(w, h, 0.2, wallMat(w, h), x, y, 0, wallZback));
+  fadeWalls.push({ group: wallZback, axis: 'z', outward: -1 });
   // Стена +Z
   const wallZfront = group(0, 0, 4.3, G);
   box(9.0, 3.7, 0.2, wallMat(9, 3.7), -1.3, 1.85, 0, wallZfront);
+  fadeWalls.push({ group: wallZfront, axis: 'z', outward: +1 });
   // Стена -X с дверью-калиткой (проём z -2.55..-1.6, h 2.1)
+  function setFade(w, opacity) {
+    w.group.traverse((o) => {
+      if (!o.isMesh || !o.material) return;
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      for (const m of mats) { m.transparent = true; m.opacity = opacity; }
+    });
+  }
   const wallXback = group(-5.7, 0, 0, G);
   const wx = [ // [w(по z), h, z, y]
     [1.65, 3.7, -3.375, 1.85], [5.8, 3.7, 1.3, 1.85], [0.95, 1.6, -2.075, 2.9],
   ];
   wx.forEach(([w, h, z, y]) => box(0.2, h, w, wallMat(w, h), 0, y, z, wallXback));
+  fadeWalls.push({ group: wallXback, axis: 'x', outward: -1 });
   // Фасад +X: простенки и балка над проёмом
   const facade = group(3.1, 0, 0, G);
   box(0.2, 3.7, 2.4, wallMat(2.4, 3.7), 0, 1.85, -3.0, facade);
   box(0.2, 3.7, 2.4, wallMat(2.4, 3.7), 0, 1.85, 3.0, facade);
   box(0.2, 1.0, 3.6, wallMat(3.6, 1.0), 0, 3.2, 0, facade);
+  fadeWalls.push({ group: facade, axis: 'x', outward: +1 });
 
   // Тёмный нижний пояс по interior (у фасада — короче, не заходит в проём)
   [[8.6, -1.3, -4.18, 0], [8.6, -1.3, 4.18, 0], [8.4, -5.58, 0, 1], [2.4, 2.98, -3.0, 1], [2.4, 2.98, 3.0, 1]]
@@ -277,7 +289,7 @@ export function createGarage(scene) {
 
   // Окно на стене -Z: рама, стекло, подоконник
   {
-    const wf = group(-0.6, 1.7, -4.18, G);
+    const wf = group(-0.6, 1.7, -4.18, wallZback);
     const frame = mat('#d8d5cc', { roughness: 0.5 });
     box(1.7, 0.08, 0.1, frame, 0, 0.63, 0.02, wf); box(1.7, 0.08, 0.1, frame, 0, -0.63, 0.02, wf);
     box(0.08, 1.34, 0.1, frame, -0.81, 0, 0.02, wf); box(0.08, 1.34, 0.1, frame, 0.81, 0, 0.02, wf);
@@ -289,7 +301,7 @@ export function createGarage(scene) {
   }
   // Дверь-калитка на стене -X
   {
-    const df = group(-5.58, 0, -2.075, G);
+    const df = group(-5.58, 0, -2.075, wallXback);
     const frame = mat('#6f777d', { roughness: 0.5, metalness: 0.4 });
     box(0.08, 2.16, 0.07, frame, 0.01, 1.06, -0.52, df);
     box(0.08, 2.16, 0.07, frame, 0.01, 1.06, 0.52, df);
@@ -770,6 +782,13 @@ export function createGarage(scene) {
     setView(position) {
       // В режиме осмотра убираем только ближнюю стойку, перекрывающую машину.
       for (const column of columns) column.group.visible = !position || position.z*column.side < 1.12;
+      // стены растворяются, когда камера подходит вплотную или выходит наружу:
+      // свободный облёт гаража без «уголка» и стен перед носом
+      if (!position) for (const w of fadeWalls) setFade(w, 1);
+      else for (const w of fadeWalls) {
+        const d = (position[w.axis] - w.group.position[w.axis]) * w.outward;   // + = камера снаружи стены
+        setFade(w, clamp((0.35 - d) / 0.9, 0.1, 1));   // ближе к стене — прозрачнее, снаружи — прозрачна
+      }
     },
     setDoor(t) { doorTarget = clamp(t, 0, 1); },
     get doorT() { return doorT; },

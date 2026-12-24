@@ -48,7 +48,6 @@ const pmrem = new THREE.PMREMGenerator(renderer);
 scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
 addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
 
-const garageMin = V(-5.4,.08,-4.02), garageMax = V(2.83,3.54,4.02);
 const VIEW = {
   home: { pos: V(2.52, 1.63, 3.13), tgt: V(.23, .71, 0) },
 };
@@ -539,8 +538,7 @@ function loop() {
   const pourStep = (service.stepId === 'pour' || service.stepId === 'cool_pour' || service.stepId === 'gb_pour') && !service.busy;
   controls.enabled = G.mode !== 'drive' && !pourStep;
   if (G.mode !== 'drive') {
-    controls.update();
-    camera.position.clamp(garageMin, garageMax);
+    controls.update();          // камера свободна: стены сами растворяются у камеры (garage.api.setView)
   }
   if (frame % 30 === 0 && G.mode === 'garage') ui.setDriveReady(!driveBlock(), driveBlock());
 
