@@ -423,7 +423,7 @@ ui.onSeason(() => {
   const ok = await ya.showRewarded();
   audio.muted = wasMuted; ya.gameplayStart();
   ui.setAdEnabled(true);
-  if (ok) { G.wallet += 50000; save(); ui.toast('💰 +50 000 ₽ за просмотр'); ui.setEngine(spec()); }
+  if (ok) { G.wallet += 50000; save(); ui.toast('💰 +25 000 ₽ за просмотр'); ui.setEngine(spec()); }
 });
 ui.onOil(() => startJob('oil'));
 ui.onCool(() => startJob('cool'));

@@ -135,19 +135,19 @@ function drawPegboard(g, W, H) {
   pliers(430, 90); pliers(470, 220);
 }
 
-// Плакат «BMW M Power»
+// Плакат «BVM MOTORWERK»
 function drawPoster(g, W, H) {
   g.fillStyle = '#f4f4f2'; g.fillRect(0, 0, W, H);
   g.textAlign = 'center'; g.textBaseline = 'alphabetic';
   g.save(); g.translate(W * 0.30, H * 0.26); g.rotate(-0.28);
-  const cols = ['#7fb2df', '#2b5bab', '#c8102e'];
+  const cols = ['#d97a1f', '#14161a', '#c9a227'];
   cols.forEach((c, i) => { g.fillStyle = c; g.fillRect(-34 + i * 26, -95, 22, 190); });
   g.restore();
   g.fillStyle = '#14161a';
-  g.font = `bold ${Math.round(W * 0.26)}px Arial, Helvetica, sans-serif`; g.fillText('M', W * 0.60, H * 0.40);
-  g.font = `800 ${Math.round(W * 0.135)}px Arial, Helvetica, sans-serif`; g.fillText('POWER', W * 0.58, H * 0.56);
+  g.font = `bold ${Math.round(W * 0.22)}px Arial, Helvetica, sans-serif`; g.fillText('MW', W * 0.60, H * 0.40);
+  g.font = `800 ${Math.round(W * 0.125)}px Arial, Helvetica, sans-serif`; g.fillText('MOTORWERK', W * 0.58, H * 0.56);
   g.fillStyle = '#4b5563';
-  g.font = `${Math.round(W * 0.058)}px Arial, Helvetica, sans-serif`; g.fillText('SCHNITZER · MÜNCHEN', W * 0.55, H * 0.68);
+  g.font = `${Math.round(W * 0.058)}px Arial, Helvetica, sans-serif`; g.fillText('WORKSHOP · BAYERN', W * 0.55, H * 0.68);
   g.strokeStyle = '#14161a'; g.lineWidth = 10; g.strokeRect(5, 5, W - 10, H - 10);
 }
 
@@ -642,7 +642,7 @@ export function createGarage(scene) {
     clockMinute = mh;
     cyl(0.02, 0.02, 0.02, 10, M.red, -0.045, 0, 0, CL).rotation.z = Math.PI / 2;
   }
-  // --- плакат BMW M Power (стена -Z) ---
+  // --- плакат «MOTORWERK» (стена -Z) ---
   {
     const texP = canvasTex(320, 440, drawPoster);
     const p = mesh(new THREE.PlaneGeometry(0.85, 1.17), mat('#ffffff', { map: texP, roughness: 0.7 }), 1.9, 2.0, -4.08, eq, false);

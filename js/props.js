@@ -227,7 +227,7 @@ export function makeCarton(label = 'ЗАПЧАСТЬ', partColor = '#e8e8e8', pa
     g2.fillStyle = '#d7cdb8'; g2.fillRect(0, 0, w, h);
     g2.fillStyle = '#233'; g2.fillRect(10, 10, w - 20, 44);
     g2.fillStyle = '#e8e4d8'; g2.font = 'bold 30px Arial'; g2.textAlign = 'center';
-    g2.fillText('BMW OE', w / 2, 42);
+    g2.fillText('BVM OE', w / 2, 42);
     g2.fillStyle = '#233'; g2.font = 'bold 26px Arial';
     g2.fillText(label, w / 2, 92);
     g2.font = '18px Arial'; g2.fillText('original part', w / 2, 116);

@@ -1,4 +1,4 @@
-// js/car.js — BMW M3 E36 купе: кузов, салон, подкапотное пространство.
+// js/car.js — BVM M3 E36 купе: кузов, салон, подкапотное пространство.
 //
 // ЕДИНИЦЫ: метры. Машина в мировом нуле, нос в +X, Y вверх, +Z вправо (пассажир),
 // водитель слева (z ≈ -0.37). Origin на земле между осями (см. js/util.js).
@@ -29,16 +29,27 @@ export const CAR = {
 
 /* ====================== текстуры ====================== */
 
-/** Эмблема BMW: чёрный обод, белое поле, синие/белые сектора */
+/** Эмблема BVM (вымышленный бренд): чёрный обод с надписью, диск с диагональным
+ *  сплитом бирюза/серебро и тонким золотым кольцом — не копия круглых «пропеллеров». */
 function roundelTex(px = 128) {
   return canvasTex(px, px, (g, W) => {
     const c = W / 2;
     g.fillStyle = '#0b0d10'; g.beginPath(); g.arc(c, c, c, 0, 7); g.fill();
-    g.fillStyle = '#f2f5f8'; g.beginPath(); g.arc(c, c, c * 0.84, 0, 7); g.fill();
-    g.fillStyle = '#2f6fc2';
-    for (const a0 of [-Math.PI / 2, Math.PI / 2]) {                 // верх-право и низ-лево синие
-      g.beginPath(); g.moveTo(c, c); g.arc(c, c, c * 0.84, a0, a0 + Math.PI / 2); g.closePath(); g.fill();
-    }
+    g.fillStyle = '#e8ebe9'; g.beginPath(); g.arc(c, c, c * 0.80, 0, 7); g.fill();
+    g.save();                                          // диагональный сплит 50/50
+    g.beginPath(); g.arc(c, c, c * 0.80, 0, 7); g.clip();
+    g.fillStyle = '#1d8a9c'; g.fillRect(0, 0, W, W / 2);
+    g.fillStyle = '#dfe3e6'; g.fillRect(0, W / 2, W, W / 2);
+    g.strokeStyle = '#c9a227'; g.lineWidth = px * 0.02;
+    g.beginPath(); g.moveTo(c - c * 0.80, c + c * 0.80 * 0.28); g.lineTo(c + c * 0.80, c - c * 0.80 * 0.28); g.stroke();
+    g.restore();
+    g.strokeStyle = '#c9a227'; g.lineWidth = px * 0.012;
+    g.beginPath(); g.arc(c, c, c * 0.80, 0, 7); g.stroke();
+    g.fillStyle = '#d7dade'; g.font = `bold ${Math.round(px * 0.13)}px Arial, sans-serif`;
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText('BVM', c, c * 0.45);
+    g.font = `${Math.round(px * 0.085)}px Arial, sans-serif`;
+    g.fillText('MOTORWERK', c, c * 1.62);
   });
 }
 
@@ -151,7 +162,7 @@ export function createE36() {
   const roundelM = mat('#ffffff', { map: roundelTex(), roughness: 0.4, metalness: 0.1 });
 
   const car = group(0, 0, 0);
-  const rig = { carName: 'BMW M3 E36', driverEye: CAR.driverEye };
+  const rig = { carName: 'BVM M36 Coupe', driverEye: CAR.driverEye };
 
   const {doors, hoodPivot, wheels} = buildBody(car, {glassM,trim,trimGloss,silver,lensM,
     headL,headR,tailL,tailR,brakeM,revM,ipDark,ipMid}, CAR);
@@ -247,14 +258,14 @@ export function createE36() {
   stack.rotation.y=.17;
   stack.rotation.z=.157;
   rbox(.127,.29,.327,.023,ipMid,.04,0,0,stack);
-  // --- магнитола «BMW Professional»: лицевая панель, живой ЖК-дисплей, щель CD, кнопки ---
+  // --- магнитола «BVM Professional»: лицевая панель, живой ЖК-дисплей, щель CD, кнопки ---
   // Схема лица (в координатах stack, лицо смотрит в -X к водителю): дисплей y .088,
   // щель CD y .036, ряд кнопок y .012, три ручки ниже на корпусе (y -.052).
   const faceTex = canvasTex(256, 96, (g, W, H) => {          // плата: тёмный пластик + мелкая надпись
     g.fillStyle = '#1a1d20'; g.fillRect(0, 0, W, H);
     g.fillStyle = '#23262b'; g.fillRect(0, 0, W, 22);
     g.fillStyle = '#9aa0a6'; g.font = 'bold 12px Arial'; g.textAlign = 'center';
-    g.fillText('BMW Professional', W / 2, 53);
+    g.fillText('BVM Professional', W / 2, 53);
   });
   const faceM = mat('#ffffff', { map: faceTex, roughness: 0.5, side: DS, emissive: '#ff9d2e', emissiveIntensity: 0 });
   const face = mesh(new THREE.PlaneGeometry(0.30, 0.11), faceM, -.029, 0.06, 0, stack, false);
@@ -276,7 +287,7 @@ export function createE36() {
       g.font = 'bold 64px Consolas, "Courier New", monospace'; g.textAlign = 'left';
       g.fillText(hh + ':' + mm, 16, H / 2 + 2);
       g.font = 'bold 26px Arial'; g.textAlign = 'right';
-      g.fillText('BMW', W - 16, H - 26);
+      g.fillText('BVM', W - 16, H - 26);
     } else if (S.mode === 'play') {                          // значок диска + название (бегущая строка) + время
       g.strokeStyle = AMBER; g.lineWidth = 5;
       g.beginPath(); g.arc(30, 34, 15, 0, 7); g.stroke();

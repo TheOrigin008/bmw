@@ -1,4 +1,4 @@
-// js/engines.js — библиотека из 7 двигателей BMW для свапа в E36:
+// js/engines.js — библиотека из 7 двигателей BVM для свапа в E36:
 // M40B18, M42B18, M50B25, M52B28 (сток), M54B30, S50B30 (M3), M62B44 (V8).
 //
 // ЕДИНИЦЫ: метры. Y вверх. Рамка двигателя: origin — ось коленвала, центр по длине;
@@ -79,7 +79,7 @@ export const ENGINES = [
 
 /* ============================ МАТЕРИАЛЫ ============================ */
 
-// BMW roundel — одна текстура на все моторы
+// Эмблема BVM — одна текстура на все моторы
 const roundelTex = canvasTex(128, 128, (g) => {
   g.clearRect(0, 0, 128, 128);
   g.beginPath(); g.arc(64, 64, 62, 0, Math.PI * 2); g.fillStyle = '#101215'; g.fill();
@@ -138,7 +138,7 @@ const V3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 /** Болт под ключ: шестигранная шляпка, ось Y */
 function hexBolt(r, h, m, x, y, z, parent) { return cyl(r, r, h, 6, m, x, y, z, parent); }
 
-/** Круглая эмблема BMW (CircleGeometry + roundelTex), лицом вверх при rotX=-90° */
+/** Круглая эмблема BVM (CircleGeometry + roundelTex), лицом вверх при rotX=-90° */
 function roundel(r, x, y, z, parent, rotX = -Math.PI / 2) {
   const m = mesh(new THREE.CircleGeometry(r, 24), MAT.roundel, x, y, z, parent, false);
   m.rotation.x = rotX;
@@ -519,7 +519,7 @@ function buildInline(cfg, o) {
   if(n===6) {
     rbox(bl-.12,.014,.052,.006,MAT.black,bcx,coverTop,.027,cover);
     if(cfg.stripes) mesh(new THREE.PlaneGeometry(.053,.03),MAT.stripes,-.175,coverTop+.009,.027,cover,false).rotation.x=-Math.PI/2;
-    coverText(cfg.stripes?'BMW Motorsport':'B M W',cfg.stripes?.253:.112,.031,0,coverTop+.009,.027,cover,'#e1e4e6');
+    coverText(cfg.stripes?'M36 MOTORWERK':'BVM',cfg.stripes?.253:.112,.031,0,coverTop+.009,.027,cover,'#e1e4e6');
     if(modern)roundel(.021,.176,coverTop+.009,.027,cover);
   } else {
     coverText(cfg.text,.186,.026,-.036,coverTop+.004,0,cover);
@@ -666,7 +666,7 @@ function buildV8(spec, o) {
   rbox(.2, .05, .26, .012, MAT.aluDark, -.13, -.18, 0, pan);
   for (let i = 0; i < 3; i++) box(.014, .014, .24, MAT.aluDark, -.19 + i * .06, -.207, 0, pan);
 
-  /* —— два банка по 45°: блок, ГБЦ, чёрные кожухи «BMW 4.4» */
+  /* —— два банка по 45°: блок, ГБЦ, чёрные кожухи «BVM 4.4» */
   const bankExh = [];      // мировые якоря выпускных портов
   for (const side of [-1, 1]) {
     const bank = group(0, 0, 0, g);
@@ -684,7 +684,7 @@ function buildV8(spec, o) {
     }
     // эмблема и надпись на каждом кожухе
     roundel(.02, .12, .371, .02, bank);
-    coverText('BMW 4.4', .18, .02, -.07, .372, .02, bank, '#d6dade');
+    coverText('BVM 4.4', .18, .02, -.07, .372, .02, bank, '#d6dade');
     // корпус масляного фильтра на наружной стенке левого банка
     if (side === -1) {
       rbox(.115, .11, .095, .012, MAT.aluDark, .2, 0, side * .13, bank);
@@ -772,7 +772,7 @@ function buildV8(spec, o) {
 const CFG = {
   m40b18: {
     id: 'm40b18', n: 4, backX: -.18, frontX: .18, blockZ: .14,
-    headH: .09, coverH: .075, coverMat: 'alu', text: 'BMW 1.8',
+    headH: .09, coverH: .075, coverMat: 'alu', text: 'BVM 1.8',
     timing: 'belt', dist: true, belt: 'vbelt',
     plenum: { x: .01, y: .185, z: -.245, len: .28, w: .1, h: .09 },
     tb: [.17, .185, -.245], col: [.045, .245],
@@ -797,7 +797,7 @@ const CFG = {
   },
   m42b18: {
     id: 'm42b18', n: 4, backX: -.18, frontX: .18, blockZ: .14,
-    headH: .11, coverH: .09, coverMat: 'alu', text: 'BMW 1.8 16V', ribbed: true,
+    headH: .11, coverH: .09, coverMat: 'alu', text: 'BVM 1.8 16V', ribbed: true,
     timing: 'belt', dist: true, belt: 'vbelt',
     plenum: { x: .01, y: .19, z: -.245, len: .28, w: .1, h: .1 },
     tb: [.17, .19, -.245], col: [.045, .245],
@@ -822,7 +822,7 @@ const CFG = {
   },
   m50b25: {
     id: 'm50b25', n: 6, backX: -.31, frontX: .31, blockZ: .17,
-    headH: .11, coverH: .095, coverMat: 'mag', text: 'BMW 2.5',
+    headH: .11, coverH: .095, coverMat: 'mag', text: 'BVM 2.5',
     timing: 'chain', vanos: true, dist: true, belt: 'serp',
     plenum: { x: .01, y: .205, z: -.30, len: .44, w: .105, h: .105 },
     tb: [.26, .205, -.30], col: [.055, .30],
@@ -844,7 +844,7 @@ const CFG = {
   },
   m52b28: {
     id: 'm52b28', n: 6, backX: -.31, frontX: .31, blockZ: .17,
-    headH: .11, coverH: .095, coverMat: 'mag', text: 'BMW 2.8',
+    headH: .11, coverH: .095, coverMat: 'mag', text: 'BVM 2.8',
     timing: 'chain', vanos: true, coils: true, disa: true, belt: 'serp',
     plenum: { x: .01, y: .205, z: -.30, len: .5, w: .105, h: .105 },
     tb: [.29, .205, -.30], col: [.055, .30],
@@ -867,7 +867,7 @@ const CFG = {
   },
   m54b30: {
     id: 'm54b30', n: 6, backX: -.31, frontX: .31, blockZ: .17,
-    headH: .11, coverH: .095, coverMat: 'alu', text: 'BMW 3.0',
+    headH: .11, coverH: .095, coverMat: 'alu', text: 'BVM 3.0',
     timing: 'chain', vanos: true, coils: true, disa: true, belt: 'serp',
     plenum: { x: .01, y: .205, z: -.30, len: .5, w: .105, h: .105 },
     tb: [.29, .205, -.30], col: [.055, .30],
@@ -890,7 +890,7 @@ const CFG = {
   },
   s50b30: {
     id: 's50b30', n: 6, backX: -.31, frontX: .31, blockZ: .17,
-    headH: .11, coverH: .095, coverMat: 'black', text: 'M3 3.0 BMW Motorsport',
+    headH: .11, coverH: .095, coverMat: 'black', text: 'M36 3.0 MOTORWERK',
     textColor: '#d6dade', stripes: true,
     timing: 'chain', vanos: true, coils: true, itb: true, twin: true, belt: 'serp',
     plenum: { x: .01, y: .205, z: -.335, len: .48, w: .1, h: .1 },

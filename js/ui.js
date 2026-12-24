@@ -81,7 +81,7 @@ button.big[disabled]{opacity:.4;cursor:not-allowed;filter:none}
 
 const HTML = `
 <div id="hud">
-  <div class="panel" id="brand"><div class="bav"></div><b>МОЁ БАВАРСКОЕ ЛЕТО</b><span>BMW E36 · гаражный симулятор</span></div>
+  <div class="panel" id="brand"><div class="bav"></div><b>МОЁ БАВАРСКОЕ ЛЕТО</b><span>E36 Coupe · гаражный симулятор</span></div>
   <div class="panel" id="engineBadge"></div>
   <div class="panel" id="stepsWrap" style="display:none"><div class="cap">Чек-лист ТО</div><ol id="steps"></ol></div>
   <div class="panel" id="toolbar"><span id="clock" style="display:none">00:00</span>
@@ -99,7 +99,7 @@ const HTML = `
     </span>
     <span class="tb-sep"></span>
     <span class="tb-group">
-      <button id="btnAd" class="tb gold" style="display:none" title="Посмотреть рекламу и заработать">💰 +50 000 ₽</button>
+      <button id="btnAd" class="tb gold" style="display:none" title="Посмотреть рекламу и заработать">💰 +25 000 ₽</button>
       <button id="btnSeason" class="tb" title="Лето / зима">☀ Лето</button>
       <button id="btnMute" class="tb" title="Звук">🔊</button>
     </span></div>
