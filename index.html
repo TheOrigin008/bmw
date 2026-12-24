@@ -18,7 +18,7 @@
 <script type="module">
   // модуль ядра сам собирает HUD; эту заглушку убираем, как только он стартовал
   import('./js/main.js').then(() => document.getElementById('boot').remove()).catch((e) => {
-    document.getElementById('boot').textContent = 'Не удалось запустить игру: ' + e.message + ' — запусти игру через start.bat (нужен локальный сервер)';
+    document.getElementById('boot').textContent = 'Не удалось запустить игру: ' + (e.stack || e.message);
     console.error(e);
   });
 </script>

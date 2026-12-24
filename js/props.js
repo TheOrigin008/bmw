@@ -1,6 +1,6 @@
 // js/props.js — реквизит сервиса: тележка, канистры, ёмкость, пульт подъёмника, кран-балка, струи масла
 import * as THREE from 'three';
-import { mat, mesh, rbox, box, cyl, torus, tube, canvasTex, polygon, extrudeZ, group } from './util.js?v=19a';
+import { mat, mesh, rbox, box, cyl, torus, tube, canvasTex, polygon, extrudeZ, group } from './util.js?v=20b';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 export const OIL_DARK = 0x241505;

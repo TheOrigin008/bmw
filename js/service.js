@@ -1,8 +1,8 @@
 // js/service.js — сценарий замены масла и антифриза, свап двигателя и всё, что с этим связано
 import * as THREE from 'three';
-import { lerp, easeInOut, easeOut, mat, group, cyl, box } from './util.js?v=19a';
-import { Stream, OIL_DARK, makeCanister, makePan, makeCart, makeLiftPost, makeHoist, makePallet, makeCarton, makeAirFilter, makeFuelFilter } from './props.js?v=19a';
-import { OILS, COOLANTS, COOLANT_LITERS, FILTER_PARTS, BOX_FLUIDS } from './shop.js?v=19a';
+import { lerp, easeInOut, easeOut, mat, group, cyl, box } from './util.js?v=20b';
+import { Stream, OIL_DARK, makeCanister, makePan, makeCart, makeLiftPost, makeHoist, makePallet, makeCarton, makeAirFilter, makeFuelFilter } from './props.js?v=20b';
+import { OILS, COOLANTS, COOLANT_LITERS, FILTER_PARTS, BOX_FLUIDS } from './shop.js?v=20b';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const DRAIN_MS = 7000;        // сколько сливается старое масло

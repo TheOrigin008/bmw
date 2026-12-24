@@ -14,7 +14,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   mat, mesh, group, place, box, rbox, cyl, cylX, cylZ, torus, tube, lathe, droopTube,
   canvasTex, labelMesh, mulberry32,
-} from './util.js?v=19a';
+} from './util.js?v=20b';
 
 /* ============================ СПЕКИ ============================ */
 

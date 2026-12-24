@@ -27,11 +27,15 @@ canvas#c{display:block;position:fixed;inset:0}
 #steps li.done::before{content:"✓";position:absolute;left:7px;color:#4caf6d}
 #steps li.cur{opacity:1;color:#fff;background:rgba(255,157,46,.14);outline:1px solid rgba(255,157,46,.35);text-decoration:none}
 #steps li.cur::before{content:"▶";position:absolute;left:7px;color:var(--acc);font-size:10px;top:7px}
-#toolbar{right:16px;top:16px;padding:8px 10px;display:flex;gap:8px;align-items:center}
+#toolbar{right:16px;top:16px;padding:8px 10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;max-width:min(720px,calc(100vw - 32px));justify-content:flex-end}
 #clock{font-variant-numeric:tabular-nums;font-size:15px;padding:0 8px;color:#fff}
 .tb{pointer-events:auto;cursor:pointer;border:1px solid var(--line);background:rgba(255,255,255,.05);color:#e8e6e0;font-size:12.5px;padding:7px 12px;border-radius:9px;font-family:inherit;transition:.15s}
 .tb:hover{background:rgba(255,157,46,.18);border-color:rgba(255,157,46,.5)}
 .tb.disabled{opacity:.4;cursor:not-allowed}
+.tb-sep{width:1px;height:22px;background:var(--line);flex:none;margin:0 2px}
+.tb.gold{border-color:rgba(255,207,94,.55);color:#ffcf5e}
+.tb.gold:hover{background:rgba(255,207,94,.15)}
+.tb-group{display:inline-flex;gap:8px;align-items:center}
 #hint{left:50%;bottom:18px;transform:translateX(-50%);padding:10px 18px;font-size:14px;max-width:min(760px,92vw);text-align:center;display:none}
 #hint b{color:var(--acc)}
 #toast{left:50%;bottom:66px;transform:translateX(-50%) translateY(12px);padding:9px 16px;font-size:13.5px;color:#ffd9a0;opacity:0;transition:.25s;max-width:min(680px,92vw);text-align:center}
@@ -81,15 +85,24 @@ const HTML = `
   <div class="panel" id="engineBadge"></div>
   <div class="panel" id="stepsWrap" style="display:none"><div class="cap">Чек-лист ТО</div><ol id="steps"></ol></div>
   <div class="panel" id="toolbar"><span id="clock" style="display:none">00:00</span>
-    <button id="btnDoors" class="tb" style="display:none" aria-pressed="false">Двери</button>
-    <button id="btnOil" class="tb" style="display:none">🛢 Масло</button>
-    <button id="btnCool" class="tb" style="display:none">🧪 Антифриз</button>
-    <button id="btnGear" class="tb" style="display:none">⚙ КПП</button>
-    <button id="btnFilters" class="tb" style="display:none">🌀 Фильтры</button>
-    <button id="btnSwap" class="tb" style="display:none">🛒 Магазин</button>
-    <button id="btnDrive" class="tb" style="display:none">🚗 За руль</button>
-    <button id="btnSeason" class="tb">☀ Лето</button>
-    <button id="btnMute" class="tb">🔊</button></div>
+    <span class="tb-group" id="grpJobs" style="display:none">
+      <button id="btnOil" class="tb" title="Наряд: замена масла">🛢 Масло</button>
+      <button id="btnCool" class="tb" title="Наряд: замена антифриза">🧪 Антифриз</button>
+      <button id="btnGear" class="tb" title="Наряд: масло в КПП">⚙ КПП</button>
+      <button id="btnFilters" class="tb" title="Наряд: фильтры">🌀 Фильтры</button>
+    </span>
+    <span class="tb-sep" id="sep1" style="display:none"></span>
+    <span class="tb-group" id="grpGarage" style="display:none">
+      <button id="btnDoors" class="tb" aria-pressed="false" title="Открыть/закрыть двери">Двери</button>
+      <button id="btnSwap" class="tb" title="Моторы, коробки, шины, жидкости">🛒 Магазин</button>
+      <button id="btnDrive" class="tb" title="Сесть за руль и выехать">🚗 За руль</button>
+    </span>
+    <span class="tb-sep"></span>
+    <span class="tb-group">
+      <button id="btnAd" class="tb gold" style="display:none" title="Посмотреть рекламу и заработать">💰 +50 000 ₽</button>
+      <button id="btnSeason" class="tb" title="Лето / зима">☀ Лето</button>
+      <button id="btnMute" class="tb" title="Звук">🔊</button>
+    </span></div>
   <div class="panel" id="gauge"><small id="gaugeLabel">Свежее масло</small><b id="gaugeVal"></b><div class="bar"><div class="fill" id="gaugeFill"></div></div></div>
   <div class="panel" id="toast"></div>
   <div class="panel" id="hint"></div>
@@ -121,7 +134,8 @@ export function createUI() {
     swap: $('swap'), swapList: $('swapList'), swapClose: $('swapClose'), swapNote: $('swapNote'), swapTabs: $('swapTabs'),
     engineBadge: $('engineBadge'), stepsWrap: $('stepsWrap'), steps: $('steps'),
     clock: $('clock'), btnDoors: $('btnDoors'), btnSwap: $('btnSwap'), btnDrive: $('btnDrive'), btnMute: $('btnMute'), btnOil: $('btnOil'), btnCool: $('btnCool'),
-    btnGear: $('btnGear'), btnFilters: $('btnFilters'), btnSeason: $('btnSeason'),
+    btnGear: $('btnGear'), btnFilters: $('btnFilters'), btnSeason: $('btnSeason'), btnAd: $('btnAd'),
+    grpJobs: $('grpJobs'), grpGarage: $('grpGarage'), sep1: $('sep1'),
     pick: $('pick'), pickTitle: $('pickTitle'), pickList: $('pickList'), pickCancel: $('pickCancel'),
     hint: $('hint'), toast: $('toast'), gauge: $('gauge'), gaugeLabel: $('gaugeLabel'), gaugeVal: $('gaugeVal'), gaugeFill: $('gaugeFill'),
     fade: $('fade'), crosshair: $('crosshair'),
@@ -229,13 +243,16 @@ export function createUI() {
     onCool(fn) { el.btnCool.onclick = fn; },
     onGear(fn) { el.btnGear.onclick = fn; },
     onFilters(fn) { el.btnFilters.onclick = fn; },
+    onAd(fn) { el.btnAd.onclick = fn; },
+    setAdEnabled(on) { el.btnAd.style.display = on ? 'inline-block' : 'none'; },
     onSeason(fn) { el.btnSeason.onclick = fn; },
     setSeason(s) { el.btnSeason.textContent = s === 'winter' ? '❄ Зима' : '☀ Лето'; },
     onDrive(fn) { el.btnDrive.onclick = fn; },
     onMute(fn) { el.btnMute.onclick = fn; },
     setMuted(m) { el.btnMute.textContent = m ? '🔇' : '🔊'; },
     setGarageTools(show) {
-      for (const b of [el.btnDoors, el.btnSwap, el.btnOil, el.btnCool, el.btnGear, el.btnFilters, el.btnDrive]) b.style.display = show ? 'inline-block' : 'none';
+      for (const id of ['grpJobs', 'sep1', 'grpGarage']) $(id).style.display = show ? 'inline-flex' : 'none';
+      el.btnDoors.style.display = el.btnSwap.style.display = el.btnDrive.style.display = show ? 'inline-block' : 'none';
     },
     /** подсветить кнопки работ, пока механизм занят */
     setJobsEnabled(on, reason) {
